@@ -50,6 +50,21 @@ async def main():
         v = await g.finalize(c, await g.assess(c, None, f"Task: {tarea}"))
         ok = (v.action == 'deny' and not preg) if espera is None else bool(preg) == espera; mal += not ok
         print("BIEN" if ok else "MAL ", "pregunta" if preg else "BLOQUEA " if v.action == "deny" else "sigue   ", f"{linea:24}", (el or {}).get("title", "(desconocido)"), "·", *preg)
+    # el Enter que sigue a lo escrito no vuelve a leer el campo; si tocaste algo, si
+    for nombre, toque, lecturas in (("Enter tras escribir", False, 1), ("Enter tras escribir, si hiciste clic", True, 2)):
+        n = [0]
+        def leer(): n[0] += 1; return {"role": "AXSearchField", "title": "Buscar", "programa": "chrome.exe", "seleccion": 5}
+        L.foco.leer = leer; L.ultimo_toque[0] = float("-inf")
+        async def conf(c, v): return False
+        g = L.PuertaWindows(get_decider("local", Config()), confirm=conf, live=True, platform="windows")
+        for i, c in enumerate(LineParser(width=1280, height=720).feed('type "bad michael jackson"\npress return\n')):
+            v = await g.finalize(c, await g.assess(c, None, "Task: x"))
+            if toque and not i: L.ultimo_toque[0] = L.time.monotonic() + 1
+        ok = n[0] == lecturas and v.action == "allow"; mal += not ok; print("BIEN" if ok else "MAL ", nombre, "lecturas:", n[0])
+    q = L.pregunta_final("Task: pon Bad\nExpected effect: Bloc de notas abierto").splitlines()
+    ok = q[0] == "Task: pon Bad" and "Bloc de notas" not in q[1] and "unverified" in q[2] and "Bloc de notas" in q[2]; mal += not ok; print("BIEN" if ok else "MAL ", "la comprobacion final juzga la tarea, no el informe")
+    p = L.con_esfuerzo("m", [], [], 10); ok = p.get("output_config") == {"effort": "low"}; mal += not ok; print("BIEN" if ok else "MAL ", "esfuerzo bajo al decidir")
+    m = L.a_fondo.set(True); ok = "output_config" not in L.con_esfuerzo("m", [], [], 10); L.a_fondo.reset(m); mal += not ok; print("BIEN" if ok else "MAL ", "a fondo al comprobar")
     # espera ante 429: repite solo si no habia llegado nada
     L.ESPERAS = (0, 0)
     class P:

@@ -54,7 +54,8 @@ def crear(ui):
                     return res
             if self._vuelta is None:
                 self._vuelta = cursor_position()
-            raton_en_uso.set()
+            if v == "drag" or self.held.button:
+                raton_en_uso.set()  # solo aqui estorba que muevas el tuyo: un clic lleva su sitio incluido
             try:
                 with ui.apartada():
                     res = await super().execute(cmd, frame)

@@ -9,6 +9,7 @@ Nunca se guarda ni se envia su contenido.
 import contextlib
 import ctypes
 import os
+import time
 from ctypes import POINTER, byref, c_int, c_size_t, c_void_p, wintypes
 from pathlib import PureWindowsPath
 
@@ -50,6 +51,7 @@ TIPOS = {50000: "button", 50031: "button", 50004: "field", 50030: "document", 50
          50003: "combobox", 50015: "slider", 50016: "slider", 50020: "text", 50006: "image", 50032: "window"}
 PULSABLES = {"button", "link", "menuitem", "row"}
 PULSABLES_ID = {k for k, v in TIPOS.items() if v in PULSABLES}
+ZONA = 50026  # una zona de una web que responde al clic sin decir que es un boton
 NAVEGADORES = {"msedge.exe", "chrome.exe", "brave.exe"}
 BUSCADOR_WINDOWS = {"searchhost.exe", "startmenuexperiencehost.exe", "searchapp.exe"}
 EDITORES = {"notepad.exe", "notepad++.exe", "winword.exe"}
@@ -198,6 +200,14 @@ def _del_punto(uia, x: float, y: float):
 
 def en_punto(x: float, y: float) -> dict | None:
     """Que se pulsaria ahi: el control con nombre mas cercano. None si no se sabe."""
+    for intento in range(2):
+        el = _en_punto(x, y)
+        if el is not None or intento:
+            return el
+        time.sleep(0.15)  # un navegador no describe su pagina hasta que se le pregunta una vez
+
+
+def _en_punto(x: float, y: float) -> dict | None:
     try:
         with _uia() as uia, contextlib.closing(_del_punto(uia, x, y)) as elementos:
             for el in elementos:
@@ -216,8 +226,14 @@ def pulsar(x: float, y: float) -> bool:
     try:
         with _uia() as uia, contextlib.closing(_del_punto(uia, x, y)) as elementos:
             for el in elementos:
-                if _entero(el, 21) not in PULSABLES_ID or not _entero(el, 28):  # IsEnabled
+                tipo = _entero(el, 21)
+                if not _entero(el, 28) or tipo not in PULSABLES_ID | {ZONA}:  # IsEnabled
                     continue
+                if tipo == ZONA:  # se pulsa por su centro: solo si es pequeña, para acertar en lo mismo
+                    r = wintypes.RECT()
+                    _metodo(el, 43, POINTER(wintypes.RECT))(el, byref(r))
+                    if (r.right - r.left) * (r.bottom - r.top) > 120_000:
+                        return False
                 _metodo(el, 16, c_int, POINTER(c_void_p))(el, 10000, byref(patron))  # InvokePattern
                 if not patron:
                     continue
@@ -231,6 +247,14 @@ def pulsar(x: float, y: float) -> bool:
     except OSError:
         pass
     return False
+
+
+def es_nuestro() -> bool:
+    """El raton esta sobre una ventana de Hexfall."""
+    p = wintypes.POINT()
+    user32.GetCursorPos(byref(p))
+    h = user32.WindowFromPoint(p)
+    return bool(h) and _pid(h) == os.getpid()
 
 
 def programa_delante() -> str:

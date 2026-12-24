@@ -9,11 +9,13 @@ Lo que se le anade, enganchado desde fuera:
 
 import asyncio
 import contextlib
+import contextvars
 import json
 import os
 import sys
 import threading
 import time
+import tomllib
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -25,6 +27,7 @@ import freefall.brain as paquete_cerebro  # noqa: E402
 import freefall.brain.loop as cerebro  # noqa: E402
 import freefall.decide as decide  # noqa: E402
 import freefall.providers as providers  # noqa: E402
+import freefall.providers.anthropic as anthropic  # noqa: E402
 import freefall.safety as safety  # noqa: E402
 import freefall.tasks as tareas  # noqa: E402
 from freefall import cli  # noqa: E402
@@ -101,7 +104,8 @@ async def confirmar(cmd, verdict) -> bool:
         Pregunta.abierta, Pregunta.cerrada = False, time.monotonic()
 
 
-raton_en_uso = threading.Event()  # el agente esta usando el raton de verdad ahora mismo
+raton_en_uso = threading.Event()  # el agente esta arrastrando algo con el raton de verdad
+ultimo_toque = [float("-inf")]  # cuando hiciste clic o pulsaste una tecla por ultima vez
 _handle = interrupt.UserInputMonitor.handle
 
 
@@ -113,6 +117,10 @@ def handle(self, kind, keycode, tagged, now=None):
     # pausan: cambian la ventana activa.
     if kind in ("mouse_move", "scroll") and not raton_en_uso.is_set():
         return
+    if kind == "mouse_down" and foco.es_nuestro():
+        return  # tocar o arrastrar a Hexfall no es quitarle el control
+    if not tagged:
+        ultimo_toque[0] = time.monotonic()
     _handle(self, kind, keycode, tagged, now)
 
 
@@ -186,7 +194,7 @@ class PuertaWindows(SafetyGate):
                 v = await super().assess(cmd, frame, context, **{**plan, "targets": [boton]})
         teclado = presses_focus(cmd) or pisa_seleccion(cmd)
         if self.live and datos and teclado and v.action != "deny" and not v.force:
-            elemento = await campo_activo()
+            elemento = self._mismo_campo() or await campo_activo()
             # Al registro: donde cae cada tecla (programa y tipo de campo, nunca su texto).
             print(f"  destino: {elemento.get('programa')} ({elemento['role']})" if elemento else "  destino: desconocido", flush=True)
             PuertaWindows.elemento = elemento
@@ -196,14 +204,42 @@ class PuertaWindows(SafetyGate):
                 v = await super().assess(cmd, frame, context, **{**plan, "targets": [elemento]})
                 if v.action != "deny" and pisa_seleccion(cmd) and (motivo := perderia_texto(elemento)):
                     v = Verdict("confirm", motivo, v.risk, v.decision_ms, v.backend, force=True)
+        if cmd.verb != "wait":
+            self._tecleado = None
         try:
-            return await super().finalize(cmd, v)
+            v = await super().finalize(cmd, v)
+            texto = cmd.args.get("text", "")
+            if v.action != "deny" and cmd.verb == "type" and PuertaWindows.elemento and texto.isprintable():
+                self._tecleado = (PuertaWindows.elemento, foco.user32.GetForegroundWindow(), time.monotonic())
+            return v
         finally:
             self._activo = None
+
+    _tecleado = None  # (campo, ventana, cuando) de lo ultimo que se escribio
+
+    def _mismo_campo(self) -> dict | None:
+        """Escribir texto corriente no cambia de campo: para el Enter que viene detras no
+        hace falta volver a preguntar (Chrome tarda segundos mientras saca sugerencias)."""
+        if self._tecleado is None:
+            return None
+        el, h, t = self._tecleado
+        if ultimo_toque[0] >= t or time.monotonic() - t > 30 or h != foco.user32.GetForegroundWindow():
+            return None
+        return {**el, "seleccion": 0}
 
 
 # ------------------------------------------------------ limite de MiniMax
 ESPERAS = (5, 10, 20, 30)
+ESFUERZO = tomllib.loads((AQUI / "config.toml").read_text(encoding="utf-8")).get("reasoning_effort", "")
+_build_payload = anthropic.build_payload
+a_fondo = contextvars.ContextVar("a_fondo", default=False)  # comprobar el final si razona todo lo que quiera
+
+
+def con_esfuerzo(*a) -> dict:
+    """reasoning_effort de config.toml, que el proyecto solo aplica a otros servidores.
+    Sin el, MiniMax razona hasta 15 s para contestar una linea."""
+    bajo = ESFUERZO and not a_fondo.get()
+    return {**_build_payload(*a), **({"output_config": {"effort": ESFUERZO}} if bajo else {})}
 
 
 def con_esperas(provider, piensa=True):
@@ -243,11 +279,16 @@ class ConMasTokens:
         return self._p.stream(messages, images=images, max_tokens=max(2500, max_tokens))
 
 
-JUEZ = """
-Judge the Task itself. The expected effect is only the agent's own claim: if it describes something
-other than what the Task asks for, or the screenshot does not show the Task's result, the probability is 0.
-Compare every specific detail of the Task (song, title, name, number, text) with what is written on the
-screen. A different one, for example another song by the same artist, is not done: probability 0."""
+def pregunta_final(texto: str) -> str:
+    """La pregunta de "¿esta hecho?". El proyecto da por esperado lo que dice el agente, y
+    el modelo a veces juzgaba eso en vez de lo que pediste: aqui es solo un dato dudoso."""
+    tarea, _, informe = texto.partition("\nExpected effect: ")
+    return (
+        f"{tarea}\nExpected effect: the result this Task asks for is on the screen now.\n"
+        f"Agent's report (unverified; it may be wrong or about another task): {informe}\n"
+        "Compare every specific detail of the Task (app, site, song, title, name, number, text) with the "
+        "screenshot. A different app or a different song is not done: probability 0."
+    )
 
 
 class Decisor:
@@ -271,7 +312,11 @@ class Decisor:
                 a.probability = 0.0
                 return [a]
             Avisos.comprobando()
-            return await self.modelo.decide(questions, text=text + JUEZ, images=images, state=state)
+            marca = a_fondo.set(True)
+            try:
+                return await self.modelo.decide(questions, text=pregunta_final(text), images=images, state=state)
+            finally:
+                a_fondo.reset(marca)
         return await self.local.decide(questions, text=text, images=images, state=state)
 
 
@@ -292,6 +337,7 @@ def solo_esta_tarea(ruta=None, session="", **k):
 DICTADA = """
 The task was dictated and transcribed by a speech model, so a word may be misheard (often a foreign name or
 title inside a Spanish sentence). If a word does not fit, use the one that sounds like it and makes sense.
+Ignore leftover words that make no sense: never guess an extra action from them.
 """
 por_voz = threading.Event()
 _system_prompt = cerebro.system_prompt
@@ -323,6 +369,7 @@ def instalar() -> None:
     tareas.TaskStore = solo_esta_tarea
     cerebro.system_prompt = lambda *a, **k: _system_prompt(*a, **k) + REGLA + (DICTADA if por_voz.is_set() else "")
     providers.get_provider = lambda spec, config=None: con_esperas(_get_provider(spec, config))
+    anthropic.build_payload = con_esfuerzo
     interrupt.UserInputMonitor.handle = handle
     decide.get_decider = lambda spec, config=None: Decisor(config)
 
