@@ -46,7 +46,9 @@ class Detector:
     """Con el nivel de sonido, dice si estas hablando y cuando has terminado.
 
     La voz sube y baja con cada silaba y el ruido no: el fondo es lo mas bajo que se oyo
-    hace poco, y voz es lo que lo supera con claridad. Se vuelve a mirar todo lo grabado
+    hace poco, y voz es lo que lo supera con claridad. Tu voz, junto al microfono, suena mas
+    fuerte que un video o gente al fondo: lo que queda muy por debajo de ella ya no es tuyo.
+    Se vuelve a mirar todo lo grabado
     en cada paso, porque al empezar hablando aun no se sabe cual es el fondo."""
 
     def __init__(self, silencio_s=1.3, sin_voz_s=7.0, maximo_s=60.0):
@@ -59,7 +61,11 @@ class Detector:
     def umbral(self) -> float:
         cerca = sorted(n for t, n in zip(self.t, self.db) if self.t[-1] - t <= 6)
         fondo = cerca[len(cerca) // 10] if cerca else -60.0
-        return max(fondo + 10, -55.0)
+        base = max(fondo + 10, -55.0)
+        fuerte = sorted(n for n in self.db if n > base)
+        if len(fuerte) * 0.03 < 0.6:  # aun no ha hablado lo bastante para saber como suena
+            return base
+        return max(base, fuerte[len(fuerte) * 9 // 10] - 13)
 
     def poner(self, t: float, db: float) -> str:
         """sigue | fin | nada (nadie hablo)"""
@@ -132,7 +138,7 @@ def oir(cancelar: threading.Event, basta: threading.Event, sigue_pulsada=None, a
             g = Grabacion()
         except (OSError, ValueError, KeyError, httpx.HTTPError):
             raise SinVoz("Hex no responde") from None
-    det, final = Detector(), "nada"
+    det, final = Detector(maximo_s=60 if sigue_pulsada else 20), "nada"  # sin tecla, una charla larga no es una orden
     try:
         for db in g.niveles():
             estado = det.poner(time.monotonic(), db)

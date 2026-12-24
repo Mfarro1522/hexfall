@@ -20,7 +20,7 @@ AYUDA = "Pulsa o mantén Ctrl derecho"
 FINALES = {  # estado de Freefall: (color, que se dice si no hay texto)
     "done": ("listo", "Hecho"), "unverified": ("error", "Creo que está, pero no pude comprobarlo"),
     "max_turns": ("error", "Me quedé sin pasos antes de terminar"), "timeout": ("error", "Se acabó el tiempo"),
-    "stopped": ("reposo", "Parado"), "stuck": ("error", "Me atasqué repitiendo lo mismo"), "error": ("error", "Algo falló"),
+    "stopped": ("reposo", "Parado"), "asked": ("reposo", "No he entendido la orden"), "stuck": ("error", "Me atasqué repitiendo lo mismo"), "error": ("error", "Algo falló"),
 }
 
 
@@ -178,9 +178,15 @@ class Hexfall:
             return
         self.fase = "mostrando"
         self.ui.poner("piensa", f"«{texto}»", "Cancelar")
-        if self.cancelar.wait(2):
+        desde = time.monotonic()
+        # Con la tecla pulsada, o contestando a una pregunta, seguro que me hablas a mi.
+        para_mi = pulsada is not None or self.pendiente is not None or self.motor.es_orden(texto)
+        if self.cancelar.wait(max(0.0, 2 - (time.monotonic() - desde))):
             self.pendiente = None
             self.ui.poner("reposo", f"Cancelado. {AYUDA}")
+            return
+        if not para_mi and not self.ui.preguntar(f"¿Era para mí? «{texto}»", 12):
+            self.ui.poner("reposo", f"Vale, no hago nada. {AYUDA}")
             return
         self.hacer(texto, dictada=True)
 
@@ -195,7 +201,7 @@ class Hexfall:
             estado, texto = self.motor.hacer(orden, dictada)
         finally:
             self.ui.puntero_fuera()
-        if estado == "asked":
+        if estado == "asked" and "No he entendido" not in texto:
             self.pendiente = (orden, texto)
             self.cola.put(("oir", None))  # te pregunta y te escucha
             return

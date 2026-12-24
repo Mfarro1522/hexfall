@@ -31,6 +31,8 @@ CASOS = [  # (nombre, tramos, resultado, entre que segundos)
     ("nadie habla", [(12, -62)], "nada", (6.9, 7.3)),
     ("ruido constante", [(12, -38)], "nada", (6.9, 7.3)),
     ("un golpe en la mesa", [(1, -62), (0.1, -20), (12, -62)], "nada", (6.9, 7.3)),
+    ("un video de fondo cuando ya has terminado", [(0.5, -45, True), (2.5, -24, True), (15, -45, True)], "fin", (4, 5.2)),
+    ("bajas la voz al final de la frase", [(1, -62), (2, -26, True), (1.2, -34, True), (5, -62)], "fin", (5.2, 6.2)),
     ("voz baja", [(1, -66), (2, -42, True), (5, -66)], "fin", (4, 4.8)),
 ]
 mal = 0

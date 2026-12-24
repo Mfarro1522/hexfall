@@ -68,6 +68,7 @@ T.foco.en_punto = lambda x, y: None
 T.foco.pulsar = lambda x, y: False
 T.foco.dentro_de = lambda x, y: None if y < 60 else mundo["delante"]
 os.environ[T.CLAVE] = "x" * 24
+os.environ["FREEFALL_DATA_DIR"] = tempfile.mkdtemp()  # su propio turno: no choca con una tarea tuya en marcha
 preguntas, mal = [], 0
 T.Avisos.preguntar = staticmethod(lambda t: (preguntas.append(t), False)[1])
 

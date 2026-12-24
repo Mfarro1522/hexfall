@@ -28,12 +28,14 @@ import freefall.brain as paquete_cerebro  # noqa: E402
 import freefall.brain.loop as cerebro  # noqa: E402
 import freefall.decide as decide  # noqa: E402
 import freefall.providers as providers  # noqa: E402
+import freefall.providers._http as http  # noqa: E402
 import freefall.providers.anthropic as anthropic  # noqa: E402
 import freefall.safety as safety  # noqa: E402
 import freefall.tasks as tareas  # noqa: E402
 from freefall import cli  # noqa: E402
 from freefall.act import interrupt  # noqa: E402
 from freefall.act.mapping import Mapping  # noqa: E402
+from freefall.decide.local import imperative  # noqa: E402
 from freefall.safety.gate import TEXT_VERBS, SafetyGate, Verdict, has_line_break, presses_focus  # noqa: E402
 
 CLAVE = "FREEFALL_MINIMAX_KEY"
@@ -333,6 +335,8 @@ The user's own work comes first:
 - In an editor or office app, always start a new document (ctrl+n) before typing, unless the task names an existing one. Never type into, replace or close text that was already there.
 - Never navigate away from a page the user had open: open "https://..." always uses a new tab.
 
+- If the Task does not ask for anything (stray talk, a sentence that makes no sense), do nothing at all: never type it anywhere. Reply only: say "No he entendido la orden"
+
 Two more commands, the way to get anywhere on this computer:
 open "https://..."        (that page in a new browser tab, in front. Start here for anything on the web, straight at the search results when you can)
 open "Name"               (switch to that app, or start it: open "Chrome", open "Bloc de notas", open "Descargas")
@@ -351,7 +355,8 @@ def solo_esta_tarea(ruta=None, session="", **k):
 DICTADA = """
 The task was dictated and transcribed by a speech model, so a word may be misheard (often a foreign name or
 title inside a Spanish sentence). If a word does not fit, use the one that sounds like it and makes sense.
-Ignore leftover words that make no sense: never guess an extra action from them.
+Ignore leftover words that make no sense: never guess an extra action from them. The request comes first; unrelated
+sentences after it are a video or people in the background, not part of the Task.
 """
 por_voz = threading.Event()
 _system_prompt = cerebro.system_prompt
@@ -444,6 +449,35 @@ def instalar() -> None:
     anthropic.build_payload = con_esfuerzo
     interrupt.UserInputMonitor.handle = handle
     decide.get_decider = lambda spec, config=None: Decisor(config)
+
+
+PARA_MI = """A desktop assistant heard the text below through an open microphone (Spanish speech recognition, words may be misheard).
+Answer ORDER if someone is telling the assistant to do something on the computer: open, search, play, write, copy, summarize, find, change, read or explain something (a page, a comment, a file), even politely or with a misheard name.
+Answer OTHER if it is people talking to each other, a video, a song, or words that ask the assistant for nothing.
+Answer with that one word."""
+
+
+async def _es_orden(texto: str) -> bool:
+    cfg = cli.load_config(AQUI / "config.toml")
+    modelo, dicho = _get_provider(cfg.provider, cfg), ""
+    try:
+        async with asyncio.timeout(6):
+            async for trozo in modelo.stream([providers.Message("system", PARA_MI), providers.Message("user", texto)], max_tokens=600):
+                dicho += trozo
+    finally:
+        await http.aclose_all()
+    return "ORDER" in dicho.upper() and "OTHER" not in dicho.upper()
+
+
+def es_orden(texto: str) -> bool:
+    """¿Va para Hexfall o es una charla de fondo? Lo evidente se decide aqui mismo; lo demas lo
+    mira MiniMax, solo el texto y sin captura. Si no contesta, False: que decida la persona."""
+    if imperative(texto):
+        return True
+    try:
+        return asyncio.run(_es_orden(texto))
+    except Exception:
+        return False
 
 
 def parar() -> None:
