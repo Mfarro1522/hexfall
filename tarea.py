@@ -22,6 +22,7 @@ AQUI = Path(__file__).resolve().parent
 sys.path.insert(0, str(AQUI / "nucleo"))  # el Freefall original; motor\\ pone Python y sus librerias
 sys.path.append(str(AQUI))
 
+import abrir  # noqa: E402
 import foco  # noqa: E402
 import freefall.brain as paquete_cerebro  # noqa: E402
 import freefall.brain.loop as cerebro  # noqa: E402
@@ -68,7 +69,7 @@ MOTIVOS = (  # (en el motivo del proyecto, dicho para ti)
     ("payment", "Es un pago."), ("credentials", "Son datos de acceso."), ("signature", "Es una firma."),
     ("quits or closes", "Cierra algo que tienes abierto."), ("deletes", "Borra algo."),
     ("borraría", None), ("no puedo ver", None), ("Return", "Enter podría enviarlo."),
-    ("focused element is unknown", "No sé en qué campo caería."), ("risk", "Podría enviar, borrar o pagar algo."),
+    ("focused element is unknown", "No veo en qué campo caería."), ("risk", "Podría enviar, borrar o pagar algo."),
 )
 
 
@@ -76,16 +77,16 @@ TECLAS = {"return": "Enter", "delete": "Retroceso", "forwarddelete": "Supr", "co
           "cmd": "Windows", "space": "Espacio", "escape": "Esc", "tab": "Tab"}
 
 
-def frase(cmd, motivo: str, el: dict | None) -> str:
+def frase(cmd, motivo: str, el: dict | None, donde: str = "") -> str:
     """La pregunta del flotante: que va a hacer y por que lo pregunta."""
     a, nombre = cmd.args, (el or {}).get("title") or ""
     corto = lambda t: t if len(t) <= 40 else t[:38] + "…"  # noqa: E731
     if (el or {}).get("role") == "password":
-        que = "¿Escribo en el campo de contraseña?"
+        que = f"¿Escribo en el campo de contraseña{donde}?"
     elif cmd.verb == "type":
-        que = f"¿Escribo «{corto(' '.join(a['text'].split()))}»?"
+        que = f"¿Escribo «{corto(' '.join(a['text'].split()))}»{donde}?"
     elif cmd.verb == "press":
-        que = f"¿Pulso {' + '.join(TECLAS.get(k, k) for k in a['keys'])}{f' en «{corto(nombre)}»' if nombre else ''}?"
+        que = f"¿Pulso {' + '.join(TECLAS.get(k, k) for k in a['keys'])}{f' en «{corto(nombre)}»' if nombre else ''}{donde}?"
     elif cmd.verb in ("click", "double"):
         que = f"¿Pulso «{corto(nombre)}»?" if nombre else "¿Pulso ahí?"
     else:
@@ -99,7 +100,10 @@ def frase(cmd, motivo: str, el: dict | None) -> str:
 async def confirmar(cmd, verdict) -> bool:
     Pregunta.abierta = True
     try:
-        return await asyncio.to_thread(Avisos.preguntar, frase(cmd, verdict.reason, PuertaWindows.elemento))
+        donde = foco.nombre(foco.programa_delante())
+        si = await asyncio.to_thread(Avisos.preguntar, frase(cmd, verdict.reason, PuertaWindows.elemento, f" en {donde}"))
+        print(f"  pregunta ({cmd.verb} en {donde}: {verdict.reason}) -> {'si' if si else 'no'}", flush=True)
+        return si
     finally:
         Pregunta.abierta, Pregunta.cerrada = False, time.monotonic()
 
@@ -204,6 +208,10 @@ class PuertaWindows(SafetyGate):
                 v = await super().assess(cmd, frame, context, **{**plan, "targets": [elemento]})
                 if v.action != "deny" and pisa_seleccion(cmd) and (motivo := perderia_texto(elemento)):
                     v = Verdict("confirm", motivo, v.risk, v.decision_ms, v.backend, force=True)
+            elif cmd.verb == "type" and v.action == "allow":
+                # El proyecto solo pregunta si el texto lleva espacios; una direccion larga
+                # tampoco deberia caer en un sitio desconocido.
+                v = Verdict("confirm", "the focused element is unknown", v.risk, v.decision_ms, v.backend)
         if cmd.verb != "wait":
             self._tecleado = None
         try:
@@ -323,7 +331,13 @@ class Decisor:
 REGLA = """
 The user's own work comes first:
 - In an editor or office app, always start a new document (ctrl+n) before typing, unless the task names an existing one. Never type into, replace or close text that was already there.
-- In a browser, always open a new tab (ctrl+t) first. Never navigate away from a page the user had open.
+- Never navigate away from a page the user had open: open "https://..." always uses a new tab.
+
+Two more commands, the way to get anywhere on this computer:
+open "https://..."        (that page in a new browser tab, in front. Start here for anything on the web, straight at the search results when you can)
+open "Name"               (switch to that app, or start it: open "Chrome", open "Bloc de notas", open "Descargas")
+- Each turn says which window is in front: your keys go there and nowhere else. If it is not the one you need, open the right one before you press or type anything.
+- Use open first: it is instant. If it says the app was not found or it shows no window, find it like a person would: press win, open the full list of apps and click it by the name next to its icon. Never cycle with alt+tab.
 """
 _TaskStore = tareas.TaskStore
 
@@ -347,8 +361,17 @@ _get_provider = providers.get_provider
 
 class Cerebro(cerebro.Brain):
     resultado = None  # como acabo la ultima tarea, con su texto entero
+    actual = None
+
+    async def _turn(self, turn):
+        """Antes de cada paso, que ventana hay delante. Los titulos no van al registro."""
+        self.hints = [h for h in self.hints if h not in self.private_hints]
+        self.private_hints = [await asyncio.to_thread(abrir.situacion)]
+        self.hints += self.private_hints
+        return await super()._turn(turn)
 
     async def run(self, task):
+        Cerebro.actual = self
         Cerebro.resultado = await super().run(task)
         return Cerebro.resultado
 

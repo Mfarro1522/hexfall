@@ -25,6 +25,7 @@ Un compañero flotante: le dices algo y lo hace en tu PC. Hex es su oído y Free
 |---|---|
 | `hexfall.py` | El programa: une la voz, el flotante y la tarea |
 | `ventana.py`, `dibujo.py` | El flotante, el icono de la barra y el puntero |
+| `abrir.py` | Abrir apps, carpetas y páginas, y decirle al modelo qué ventana hay delante |
 | `raton.py`, `foco.py` | Pulsar sin mover el ratón y saber qué se pulsa o dónde se escribe |
 | `voz.py` | Grabar con Hex y notar cuándo termina la frase |
 | `tarea.py`, `config.toml` | Una tarea con MiniMax: permisos y verificación final |

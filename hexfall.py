@@ -94,6 +94,7 @@ class Hexfall:
         import voz
 
         self.motor, self.voz = tarea, voz
+        threading.Thread(target=tarea.abrir.cargar_apps, daemon=True).start()
         try:
             tarea.cargar_clave()
         except (OSError, ValueError, KeyError):

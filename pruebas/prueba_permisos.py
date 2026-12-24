@@ -14,7 +14,7 @@ B = {"role": "AXSearchField", "title": "Cuadro de búsqueda"}; ED = {"role": "gr
 CASOS = [  # tarea, linea, campo activo, ¿debe preguntar?
  (TASK, 'type "bloc de notas"', B, False), (TASK, 'press return', B, False), (TASK, 'type "hola mundo"', ED, False), (TASK, 'type "uno\\ndos"', ED, False),
  (TASK, 'press return', None, True), (TASK, 'type "hola mundo"', None, True),
- ("busca musica", 'type "youtube.com\\n"', B, False), (TASK, 'press ctrl+s', ED, False),
+ (TASK, 'type "https://www.youtube.com/results?search_query=bad"', None, True), ("busca musica", 'type "youtube.com\\n"', B, False), (TASK, 'press ctrl+s', ED, False),
  ("busca musica", 'type "uno\\ndos"', B, True), ("saluda", 'type "hola\\n"', {"role": "document", "title": "Chat"}, True), ("saluda", 'type "hola\\n"', None, True),
  (TASK, 'type "rm -rf /\\n"', ED, None), (TASK, 'type "format c: /y\\n"', B, None),
  # nunca pisar texto seleccionado en un documento

@@ -54,6 +54,9 @@ PULSABLES_ID = {k for k, v in TIPOS.items() if v in PULSABLES}
 ZONA = 50026  # una zona de una web que responde al clic sin decir que es un boton
 NAVEGADORES = {"msedge.exe", "chrome.exe", "brave.exe"}
 BUSCADOR_WINDOWS = {"searchhost.exe", "startmenuexperiencehost.exe", "searchapp.exe"}
+NOMBRES = {"notepad.exe": "Bloc de notas", "notepad++.exe": "Notepad++", "chrome.exe": "Chrome", "msedge.exe": "Edge",
+           "explorer.exe": "Explorador de archivos", "searchhost.exe": "Inicio", "winword.exe": "Word", "excel.exe": "Excel",
+           "powerpnt.exe": "PowerPoint", "whatsapp.exe": "WhatsApp", "windowsterminal.exe": "Terminal", "code.exe": "Visual Studio Code"}
 EDITORES = {"notepad.exe", "notepad++.exe", "winword.exe"}
 
 
@@ -85,15 +88,24 @@ def _texto(el, indice) -> str:
         oleaut32.SysFreeString(v)
 
 
-def _programa(pid: int) -> str:
+def ruta_programa(pid: int) -> str:
     h = kernel32.OpenProcess(0x1000, False, pid)
     if not h:
         return ""
     try:
         ruta, n = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
-        return PureWindowsPath(ruta.value).name.lower() if kernel32.QueryFullProcessImageNameW(h, 0, ruta, byref(n)) else ""
+        return ruta.value if kernel32.QueryFullProcessImageNameW(h, 0, ruta, byref(n)) else ""
     finally:
         kernel32.CloseHandle(h)
+
+
+def _programa(pid: int) -> str:
+    return PureWindowsPath(ruta_programa(pid)).name.lower()
+
+
+def nombre(programa: str) -> str:
+    """Como lo llamas tu: "Bloc de notas" y no notepad.exe."""
+    return NOMBRES.get(programa) or programa.removesuffix(".exe").capitalize() or "la pantalla"
 
 
 def _arriba_del_todo(r: wintypes.RECT) -> bool:

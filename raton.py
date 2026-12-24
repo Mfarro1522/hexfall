@@ -3,26 +3,18 @@ lo permite, lo usa un instante y te lo devuelve donde estaba."""
 
 import asyncio
 
+import abrir
 import foco
 import freefall.act.executor as brazo
 from freefall.act.events import OSEvent
 from freefall.act.mapping import Mapping
 from freefall.capture.displays import cursor_position
-from tarea import raton_en_uso
-
-PROGRAMAS = {"notepad.exe": "Bloc de notas", "notepad++.exe": "Notepad++", "chrome.exe": "Chrome", "msedge.exe": "Edge",
-             "explorer.exe": "el Explorador", "searchhost.exe": "Inicio", "winword.exe": "Word", "excel.exe": "Excel"}
-
-
-def _donde() -> str:
-    p = foco.programa_delante()
-    return PROGRAMAS.get(p) or p.removesuffix(".exe").capitalize() or "la pantalla"
-
+from tarea import Cerebro, raton_en_uso
 
 def que_hago(verbo: str) -> str:
     return {"click": "Pulsando en {}", "double": "Abriendo en {}", "type": "Escribiendo en {}", "press": "Usando el teclado en {}",
             "scroll": "Desplazando en {}", "drag": "Arrastrando en {}", "move": "Señalando en {}", "wait": "Esperando a {}"
-            }.get(verbo, "Trabajando en {}").format(_donde())
+            }.get(verbo, "Trabajando en {}").format(foco.nombre(foco.programa_delante()))
 
 
 def crear(ui):
@@ -32,6 +24,14 @@ def crear(ui):
 
         async def execute(self, cmd, frame):
             v, a = cmd.verb, cmd.args
+            if v == "open" and self.live and not self.killswitch.stopped:
+                ui.poner("trabaja", f"Abriendo {a['text'].split('://')[-1].split('/')[0]}", "Parar")
+                problema = await asyncio.to_thread(abrir.abrir, a["text"])
+                res = brazo.ExecResult(cmd)
+                res.posted_t, res.injected = self.clock.now(), True
+                if problema:  # no es motivo para rendirse: que el modelo lo sepa y busque otra forma
+                    Cerebro.actual.feedback.append(f"{cmd.as_written}: {problema}.")
+                return res
             if v not in brazo.INPUT_VERBS or not self.live:
                 return await super().execute(cmd, frame)
             ui.poner("trabaja", que_hago(v), "Parar")
