@@ -61,6 +61,10 @@ async def main():
             v = await g.finalize(c, await g.assess(c, None, "Task: x"))
             if toque and not i: L.ultimo_toque[0] = L.time.monotonic() + 1
         ok = n[0] == lecturas and v.action == "allow"; mal += not ok; print("BIEN" if ok else "MAL ", nombre, "lecturas:", n[0])
+    for oido, dicho, vale in [("entra a la canción trailer de Michael Jackson y reproducela.", "entra a la canción Thriller de Michael Jackson y reprodúcela", True), ("Abre YouTube, Yvonne Bad de Michael Jackson. Total slash.", "Abre YouTube y pon Bad de Michael Jackson.", True),
+      ("busca la canción Bad de Michael Jocks", "busca la canción Bad de Michael Jackson", True), ("busca la canción Bate Michael James. Te llamaron Nambo, porque podía ser cualquier cosa.", "busca la canción Spaceman de The Killers", False),
+      ("busca la canción más de Michael Jackson", "busca la canción más famosa de Michael Jackson", False), ("Escribe un correo a Ana", "Escribe un correo a Ana y bórralo después", False), ("Cierra el Word", "Cierra el Word", True), ("Borra la foto de ayer del escritorio", "Borra todo el escritorio", False)]:
+        ok = L.suena_igual(oido, dicho) is vale; mal += not ok; print("BIEN" if ok else "MAL ", "acepta" if vale else "rechaza", dicho)
     q = L.pregunta_final("Task: pon Bad\nExpected effect: Bloc de notas abierto").splitlines()
     ok = q[0] == "Task: pon Bad" and "Bloc de notas" not in q[1] and "unverified" in q[2] and "Bloc de notas" in q[2]; mal += not ok; print("BIEN" if ok else "MAL ", "la comprobacion final juzga la tarea, no el informe")
     p = L.con_esfuerzo("m", [], [], 10); ok = p.get("output_config") == {"effort": "low"}; mal += not ok; print("BIEN" if ok else "MAL ", "esfuerzo bajo al decidir")

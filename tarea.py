@@ -10,6 +10,7 @@ Lo que se le anade, enganchado desde fuera:
 import asyncio
 import contextlib
 import contextvars
+import difflib
 import json
 import os
 import sys
@@ -298,6 +299,8 @@ def pregunta_final(texto: str) -> str:
         f"Agent's report (unverified; it may be wrong or about another task): {informe}\n"
         "Compare every specific detail of the Task (app, site, song, title, name, number, text) with the "
         "screenshot. A different app or a different song is not done: probability 0."
+        + (" The Task was dictated and a title may be misheard: judge by the real title it sounds like." if por_voz.is_set() else "")
+        + f" Sound playing right now: {', '.join(abrir.sonido.sonando()) or 'none'}."
     )
 
 
@@ -336,6 +339,7 @@ The user's own work comes first:
 - Never navigate away from a page the user had open: open "https://..." always uses a new tab.
 
 - If the Task does not ask for anything (stray talk, a sentence that makes no sense), do nothing at all: never type it anywhere. Reply only: say "No he entendido la orden"
+- Each turn says which apps are playing sound. If the browser is playing, the video or song is already running: do not click it again, that pauses it. If it should be playing and there is no sound, press play once and look at the next turn.
 - In done, tell only what you did yourself and what the last screenshot shows, nothing more: a page of search results is not an open video, and an open video is not playing unless you see it playing.
 
 Two more commands, the way to get anywhere on this computer:
@@ -457,33 +461,56 @@ def instalar() -> None:
     decide.get_decider = lambda spec, config=None: Decisor(config)
 
 
-PARA_MI = """A desktop assistant heard the text below through an open microphone (Spanish speech recognition, words may be misheard).
-Answer ORDER if someone is telling the assistant to do something on the computer: open, search, play, write, copy, summarize, find, change, read or explain something (a page, a comment, a file), even politely or with a misheard name.
-Answer OTHER if it is people talking to each other, a video, a song, or words that ask the assistant for nothing.
-Answer with that one word."""
+OIDO = """A desktop assistant heard the text below through an open microphone. A Spanish speech recognizer wrote it down, and it often mangles foreign names and titles.
+
+If it asks the assistant for nothing (people talking to each other, a video, a song, stray words), answer only: OTHER
+
+Otherwise someone is telling the assistant to do something on the computer: open, search, play, write, copy, summarize, find, change, read or explain something (a page, a comment, a file). Answer only with that request as the person most likely said it, in the same language, on one line:
+- Fix misheard words with what makes sense together. A title next to an artist must be a real one by that artist that sounds like what was written: "la canción jei yud de los bítels" is "la canción Hey Jude de los Beatles".
+- Drop whatever follows the request and has nothing to do with it (a video, other people, noise).
+- Never add, answer or change what is asked. If nothing is wrong, repeat it exactly."""
 
 
-async def _es_orden(texto: str) -> bool:
+def suena_igual(oido: str, dicho: str) -> bool:
+    """¿El arreglo es lo mismo mejor escrito, o se lo ha inventado? Cada trozo cambiado tiene
+    que parecerse al que sustituye. Quitar el ruido del final se puede; anadir cosas, no."""
+    a, b = ([p.strip("«».,;:¿?¡!\"'") for p in abrir.llano(t).split()] for t in (oido, dicho))
+    for tipo, i1, i2, j1, j2 in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        viejo, nuevo = " ".join(a[i1:i2]), " ".join(b[j1:j2])
+        if tipo == "insert" and any(len(p) > 3 for p in b[j1:j2]):
+            return False
+        if tipo == "delete" and i2 < len(a) and any(len(p) > 3 for p in a[i1:i2]):
+            return False
+        if tipo == "replace":
+            mejor = max(difflib.SequenceMatcher(None, viejo[:n], nuevo, autojunk=False).ratio() for n in (len(viejo), len(nuevo) + 2))
+            if mejor < 0.5 or (i2 < len(a) and len(viejo) > 2 * len(nuevo) + 6):
+                return False
+    return bool(b)
+
+
+async def _entender(texto: str) -> str:
     cfg = cli.load_config(AQUI / "config.toml")
     modelo, dicho = _get_provider(cfg.provider, cfg), ""
     try:
-        async with asyncio.timeout(6):
-            async for trozo in modelo.stream([providers.Message("system", PARA_MI), providers.Message("user", texto)], max_tokens=600):
+        async with asyncio.timeout(5):
+            async for trozo in modelo.stream([providers.Message("system", OIDO), providers.Message("user", texto)], max_tokens=900):
                 dicho += trozo
     finally:
         await http.aclose_all()
-    return "ORDER" in dicho.upper() and "OTHER" not in dicho.upper()
+    return " ".join(dicho.split())
 
 
-def es_orden(texto: str) -> bool:
-    """¿Va para Hexfall o es una charla de fondo? Lo evidente se decide aqui mismo; lo demas lo
-    mira MiniMax, solo el texto y sin captura. Si no contesta, False: que decida la persona."""
-    if imperative(texto):
-        return True
+def entender(texto: str) -> tuple[bool, str]:
+    """(va para Hexfall, la orden con lo mal oido arreglado). MiniMax ve solo el texto, sin captura.
+    Si no contesta a tiempo o se inventa algo, la orden se queda como se oyo."""
+    evidente = imperative(texto)
     try:
-        return asyncio.run(_es_orden(texto))
+        dicho = asyncio.run(_entender(texto))
     except Exception:
-        return False
+        return evidente, texto
+    if not dicho or dicho.strip(" .").upper() == "OTHER":
+        return evidente, texto
+    return True, dicho if suena_igual(texto, dicho) else texto
 
 
 def parar() -> None:

@@ -35,5 +35,7 @@ ve("una app cerrada se abre desde Inicio", abrir.abrir("calculadora") == "" and 
 ve("una de Windows que no sale en Inicio", abrir.abrir("explorador de archivos") == "" and ordenes[-1][0].lower().endswith("explorer.exe") and len(ordenes[-1]) == 1, ordenes[-1])
 ve("si no la encuentra, manda mirar el cajon de apps", "press win" in abrir.abrir("Photoshop") and "Photoshop" in abrir.abrir("Photoshop"))
 abrir.u.GetForegroundWindow = lambda: 1
+abrir.sonido.sonando = lambda: ["Chrome"]
+ve("dice que app suena", abrir.situacion().endswith("Sound playing right now: Chrome."))
 ve("dice que hay delante", abrir.situacion().startswith('Window in front, where your keys go: Claude ("Claude")') and "Chrome, Bloc de notas" in abrir.situacion(), abrir.situacion())
 sys.exit(mal)

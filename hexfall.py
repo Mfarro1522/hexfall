@@ -178,9 +178,13 @@ class Hexfall:
             return
         self.fase = "mostrando"
         self.ui.poner("piensa", f"«{texto}»", "Cancelar")
-        desde = time.monotonic()
-        # Con la tecla pulsada, o contestando a una pregunta, seguro que me hablas a mi.
-        para_mi = pulsada is not None or self.pendiente is not None or self.motor.es_orden(texto)
+        desde, para_mi = time.monotonic(), True
+        if self.pendiente is None:  # contestar a una pregunta suya no necesita arreglos
+            para_mi, bien = self.motor.entender(texto)
+            para_mi = para_mi or pulsada is not None  # con la tecla pulsada, seguro que me hablas a mi
+            if bien != texto and para_mi:
+                texto, desde = bien, time.monotonic()  # que te de tiempo a leer lo que ha entendido
+                self.ui.poner("piensa", f"«{texto}»", "Cancelar")
         if self.cancelar.wait(max(0.0, 2 - (time.monotonic() - desde))):
             self.pendiente = None
             self.ui.poner("reposo", f"Cancelado. {AYUDA}")

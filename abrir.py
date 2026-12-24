@@ -13,6 +13,7 @@ from ctypes import wintypes
 from pathlib import Path
 
 import foco
+import sonido
 
 u = foco.user32
 u.IsWindowVisible.argtypes = u.IsIconic.argtypes = u.GetWindowTextLengthW.argtypes = u.BringWindowToTop.argtypes = [wintypes.HWND]
@@ -94,7 +95,7 @@ def situacion() -> str:
     filas, delante = ventanas(), u.GetForegroundWindow()
     actual = next((f"{foco.nombre(p)} (\"{t[:80]}\")" for h, p, t in filas if h == delante), "none (the desktop, the taskbar or a Windows panel): open something before you type")
     otras = list(dict.fromkeys(foco.nombre(p) for h, p, _ in filas if h != delante))
-    return f"Window in front, where your keys go: {actual}. Also open, behind it: {', '.join(otras) or 'nothing'}."
+    return f"Window in front, where your keys go: {actual}. Also open, behind it: {', '.join(otras) or 'nothing'}. Sound playing right now: {', '.join(sonido.sonando()) or 'none'}."
 
 
 def _elegir(nombre: str, opciones) -> str | None:

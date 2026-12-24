@@ -30,7 +30,7 @@ Si hay un cambio nuevo en el repo, se reinicia solo con él en la siguiente orde
 | `ventana.py`, `dibujo.py` | El flotante, el icono de la barra y el puntero |
 | `abrir.py` | Abrir apps, carpetas y páginas, y decirle al modelo qué ventana hay delante |
 | `raton.py`, `foco.py` | Pulsar sin mover el ratón y saber qué se pulsa o dónde se escribe |
-| `voz.py` | Grabar con Hex y notar cuándo termina la frase |
+| `voz.py`, `sonido.py` | Grabar con Hex, notar cuándo termina la frase y saber qué app está sonando |
 | `tarea.py`, `config.toml` | Una tarea con MiniMax: permisos y verificación final |
 | `nucleo/` | [Freefall](https://github.com/walidboulanouar/freefall), MIT, sin cambios |
 
@@ -39,7 +39,7 @@ Si hay un cambio nuevo en el repo, se reinicia solo con él en la siguiente orde
 ## Qué sale del PC
 
 Mientras hace una tarea: capturas de toda la pantalla y el texto de la orden, a MiniMax. La voz no
-sale. Hexfall no aparece en las capturas, tampoco en las que hagas tú. La clave de MiniMax se lee
+sale; el texto de lo que dices sí, para arreglar lo mal oído. Hexfall no aparece en las capturas, tampoco en las que hagas tú. La clave de MiniMax se lee
 de Pi Agent y nunca se guarda aquí.
 
 ## Pruebas
