@@ -10,6 +10,7 @@ import time
 from ctypes import POINTER, byref, c_int, c_size_t, c_ssize_t, c_void_p, wintypes
 from pathlib import Path
 
+import abrir
 import dibujo
 
 AQUI = Path(__file__).resolve().parent
@@ -127,6 +128,7 @@ class Interfaz:
         self._nivel = self._pulso = 0.0
         self._sucio, self._pintado = True, None
         self._agarre = None  # arrastre: (raton, ventana, movido)
+        self._visto = None
         self._antes = None  # la ventana que usabas antes de tocar la barra
         self._menu = False
         self._p = None  # puntero: (x0, y0, x1, y1, t0)
@@ -248,8 +250,10 @@ class Interfaz:
     def _tictac(self) -> None:
         self._tic += 1
         frente = u.GetForegroundWindow()
-        if frente and frente not in (self.h, self.hp, self.he):
-            self._antes = frente
+        if frente != self._visto:
+            self._visto = frente
+            if frente not in (self.h, self.hp, self.he) and not abrir.es_panel(frente):
+                self._antes = frente  # solo apps: volver a la barra o a un panel dejaria las teclas en el aire
         if self._tic % 3 == 0:
             self._pulso += (self._nivel * 10 - self._pulso) * 0.45 if self.estado == "escucha" else -self._pulso
             if self.estado in ("piensa", "trabaja") and self._tic % 6 == 0:

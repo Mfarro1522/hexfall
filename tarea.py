@@ -336,6 +336,7 @@ The user's own work comes first:
 - Never navigate away from a page the user had open: open "https://..." always uses a new tab.
 
 - If the Task does not ask for anything (stray talk, a sentence that makes no sense), do nothing at all: never type it anywhere. Reply only: say "No he entendido la orden"
+- In done, tell only what you did yourself. If the user did it, say so.
 
 Two more commands, the way to get anywhere on this computer:
 open "https://..."        (that page in a new browser tab, in front. Start here for anything on the web, straight at the search results when you can)
@@ -394,6 +395,11 @@ class Cerebro(cerebro.Brain):
         if "cmd" in teclas or (teclas and teclas <= {"escape", "volumeup", "volumedown", "mute"}):
             return None  # Inicio y el volumen no son de ninguna ventana
         h = foco.user32.GetForegroundWindow()
+        if abrir.es_panel(h):
+            return (
+                "no app is in front, only the desktop, the taskbar or a Windows panel, so the keys would be lost. "
+                'Bring the app you need with open "Name" or open "https://...", check that it is in front, then type.'
+            )
         if h in self._elegidas or h not in self._tuyas:
             return None  # la eligio, o se ha abierto durante la tarea
         return (

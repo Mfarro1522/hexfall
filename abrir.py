@@ -22,6 +22,7 @@ u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 u.GetWindowLongPtrW.argtypes, u.GetWindowLongPtrW.restype = [wintypes.HWND, ctypes.c_int], ctypes.c_ssize_t
 _CADA = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 u.keybd_event.argtypes = [ctypes.c_ubyte, ctypes.c_ubyte, wintypes.DWORD, ctypes.c_size_t]
+u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 u.EnumWindows.argtypes = [_CADA, wintypes.LPARAM]
 _oculta = ctypes.WinDLL("dwmapi").DwmGetWindowAttribute
 _oculta.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
@@ -75,10 +76,23 @@ def ventanas() -> list[tuple[int, str, str]]:
     return filas
 
 
+def es_panel(h) -> bool:
+    """Un panel de Windows (notificaciones, ajustes rapidos), la barra de tareas o el escritorio:
+    ahi no se escribe, y mientras tiene el foco no deja pasar delante a ninguna app."""
+    if not h:
+        return True
+    p = foco._programa(foco._pid(h))
+    if p in ("shellexperiencehost.exe", "shellhost.exe"):
+        return True
+    clase = ctypes.create_unicode_buffer(64)
+    u.GetClassNameW(h, clase, 64)
+    return p == "explorer.exe" and clase.value not in ("CabinetWClass", "#32770")
+
+
 def situacion() -> str:
     """Para el modelo, en cada paso: adonde van las teclas y que mas hay abierto."""
     filas, delante = ventanas(), u.GetForegroundWindow()
-    actual = next((f"{foco.nombre(p)} (\"{t[:80]}\")" for h, p, t in filas if h == delante), "none (the desktop or a menu)")
+    actual = next((f"{foco.nombre(p)} (\"{t[:80]}\")" for h, p, t in filas if h == delante), "none (the desktop, the taskbar or a Windows panel): open something before you type")
     otras = list(dict.fromkeys(foco.nombre(p) for h, p, _ in filas if h != delante))
     return f"Window in front, where your keys go: {actual}. Also open, behind it: {', '.join(otras) or 'nothing'}."
 
@@ -96,9 +110,18 @@ def _elegir(nombre: str, opciones) -> str | None:
 def _traer(h) -> bool:
     if u.IsIconic(h):
         u.ShowWindow(h, 9)
-    for _ in range(10):
+    for intento in range(12):
         if u.GetForegroundWindow() == h:
-            return True
+            time.sleep(0.15)
+            if u.GetForegroundWindow() == h:  # y sigue: no fue un parpadeo
+                return True
+        if es_panel(u.GetForegroundWindow()) and intento % 4 == 0:
+            for soltar in (0, 2):  # Esc cierra el panel
+                u.keybd_event(0x1B, 0, soltar, 0x05C7D1FE)
+            time.sleep(0.15)
+        if intento == 7:  # a la fuerza: al restaurarla, Windows la pone delante
+            u.ShowWindow(h, 6)
+            u.ShowWindow(h, 9)
         for soltar in (0, 2):  # una tecla que no existe: da derecho a cambiar de ventana y no hace nada mas
             u.keybd_event(0xE8, 0, soltar, 0x05C7D1FE)
         yo, otro = ctypes.windll.kernel32.GetCurrentThreadId(), u.GetWindowThreadProcessId(u.GetForegroundWindow(), None)
@@ -144,8 +167,8 @@ def abrir(que: str) -> str:
             os.startfile(ruta)
             return "" if _esperar(lambda: foco.programa_delante() == "explorer.exe") else "the folder may still be opening"
     abiertas = {foco.nombre(p): h for h, p, _ in reversed(antes)}  # la de mas adelante gana
-    if (n := _elegir(que, abiertas)) and _traer(abiertas[n]):
-        return ""
+    if n := _elegir(que, abiertas):  # ya esta abierta: nunca se abre otra ventana igual
+        return "" if _traer(abiertas[n]) else f"{n} is open but Windows did not let it come to the front. Click its window or its taskbar icon"
     _listas.wait(10)
     exacta = next((n for n in _apps if llano(n) == llano(que)), None)
     propia = Path(os.environ["SystemRoot"]) / DE_WINDOWS.get(llano(que).removesuffix(".exe"), "\0")
@@ -159,6 +182,6 @@ def abrir(que: str) -> str:
     nueva = lambda: next((h for h, _, _ in ventanas() if h not in vistas), None)  # noqa: E731
     if not _esperar(lambda: nueva() or foco.nombre(foco.programa_delante()) == n):
         return f"{n} did not show a window yet. Look at the screen; if it is not there: {CAJON}"
-    if h := nueva():
-        _traer(h)
+    if (h := nueva()) and not _traer(h):
+        return f"{n} is open but Windows did not let it come to the front. Click its window or its taskbar icon"
     return ""

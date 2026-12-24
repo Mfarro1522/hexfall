@@ -60,6 +60,8 @@ teclado.make_input_backend = lambda live: Teclado()
 T.decide.get_decider = lambda spec, config=None: T._get_decider("local", config)
 T.abrir.ventanas = lambda: [(CLAUDE, "claude.exe", "Claude"), (CHROME, "chrome.exe", "Correo")]
 T.abrir.abrir = abre
+PANEL = 303
+T.abrir.es_panel = lambda h: h == PANEL
 T.foco.user32 = type("U", (), {"GetForegroundWindow": staticmethod(lambda: mundo["delante"])})()
 T.abrir.u = T.foco.user32
 T.foco.programa_delante = lambda: "claude.exe" if mundo["delante"] == CLAUDE else "chrome.exe"
@@ -73,8 +75,8 @@ preguntas, mal = [], 0
 T.Avisos.preguntar = staticmethod(lambda t: (preguntas.append(t), False)[1])
 
 
-def corre(pasos):
-    mundo["delante"] = CLAUDE
+def corre(pasos, delante=CLAUDE):
+    mundo["delante"] = delante
     enviado.clear(), dicho.clear(), preguntas.clear()
     T.providers.get_provider = lambda spec, config=None: Guion(pasos)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as t, contextlib.redirect_stdout(io.StringIO()):
@@ -103,6 +105,9 @@ corre(["press alt+tab", 'done "x"'])
 ve("Alt+Tab no se usa", not enviado and any("alt+tab only flips" in m for m in dicho), enviado)
 corre(["click 600 500 left", 'type "gracias"', 'done "x"'])
 ve("si pulsa dentro de la ventana, si puede escribir ahi", (CLAUDE, "gracias") in enviado, enviado)
+corre(['type "bad michael jackson"\npress return', 'open "Chrome"', 'press ctrl+l\ntype "bad"', 'done "x"'], PANEL)
+ve("con un panel de Windows delante no escribe ni pregunta", not [e for e in enviado if e[0] == PANEL] and not preguntas, enviado, preguntas)
+ve("lo explica y sigue en Chrome", any("no app is in front" in m for m in dicho) and (CHROME, "bad") in enviado, enviado)
 corre(["press win", 'done "x"'])
 ve("abrir Inicio siempre se puede", (CLAUDE, "cmd") in enviado, enviado)
 sys.exit(mal)
