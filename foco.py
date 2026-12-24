@@ -1,0 +1,191 @@
+"""Que campo tiene el foco en Windows (UI Automation, solo ctypes).
+
+El cliente de terminal de Freefall no lo sabe en Windows y por eso pregunta en
+cada Enter y en cada texto con espacios. Solo se lee el elemento activo: tipo,
+nombre, identificador, si es de contraseña y cuantos caracteres hay seleccionados.
+Nunca se guarda ni se envia su contenido.
+"""
+
+import ctypes
+from ctypes import POINTER, byref, c_int, c_size_t, c_void_p, wintypes
+from pathlib import PureWindowsPath
+
+ole32 = ctypes.WinDLL("ole32")
+oleaut32 = ctypes.WinDLL("oleaut32")
+user32 = ctypes.WinDLL("user32", use_last_error=True)
+kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+user32.GetForegroundWindow.restype = wintypes.HWND
+user32.GetWindowRect.argtypes = [wintypes.HWND, POINTER(wintypes.RECT)]
+user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+kernel32.OpenProcess.restype = wintypes.HANDLE
+kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+kernel32.QueryFullProcessImageNameW.argtypes = [
+    wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, POINTER(wintypes.DWORD)]
+oleaut32.SysFreeString.argtypes = [c_void_p]
+oleaut32.SysStringLen.argtypes = [c_void_p]
+user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND, POINTER(wintypes.DWORD)]
+user32.SendMessageTimeoutW.argtypes = [
+    c_void_p, wintypes.UINT, c_size_t, ctypes.c_ssize_t, wintypes.UINT, wintypes.UINT, POINTER(c_size_t)]
+
+
+class GUID(ctypes.Structure):
+    _fields_ = [("a", wintypes.DWORD), ("b", wintypes.WORD), ("c", wintypes.WORD), ("d", ctypes.c_ubyte * 8)]
+
+    def __init__(self, texto):
+        super().__init__()
+        ole32.CLSIDFromString(ctypes.c_wchar_p(texto), byref(self))
+
+
+CLSID_UIA = GUID("{E22AD333-B25F-460C-83D0-0581107395C9}")  # CUIAutomation8
+IID_UIA = GUID("{34723AFF-0C9D-49D0-9896-7AB52DF8CD8A}")  # IUIAutomation2
+
+# Los mismos nombres de tipo que usa el cliente de Windows del proyecto (clients/windows/src/uia.rs).
+TIPOS = {50000: "button", 50031: "button", 50004: "field", 50030: "document", 50005: "link", 50019: "tab",
+         50011: "menuitem", 50029: "cell", 50007: "row", 50024: "row", 50002: "checkbox", 50013: "radio",
+         50003: "combobox", 50015: "slider", 50016: "slider", 50020: "text", 50006: "image", 50032: "window"}
+NAVEGADORES = {"msedge.exe", "chrome.exe", "brave.exe"}
+BUSCADOR_WINDOWS = {"searchhost.exe", "startmenuexperiencehost.exe", "searchapp.exe"}
+EDITORES = {"notepad.exe", "notepad++.exe", "winword.exe"}
+
+
+def _metodo(p, indice, *tipos):
+    tabla = ctypes.cast(p, POINTER(POINTER(c_void_p))).contents
+    return ctypes.WINFUNCTYPE(ctypes.HRESULT, c_void_p, *tipos)(tabla[indice])
+
+
+def _soltar(p):
+    if p:
+        tabla = ctypes.cast(p, POINTER(POINTER(c_void_p))).contents
+        ctypes.WINFUNCTYPE(wintypes.ULONG, c_void_p)(tabla[2])(p)
+
+
+def _entero(el, indice) -> int:
+    v = c_int()
+    _metodo(el, indice, POINTER(c_int))(el, byref(v))
+    return v.value
+
+
+def _texto(el, indice) -> str:
+    v = c_void_p()
+    _metodo(el, indice, POINTER(c_void_p))(el, byref(v))
+    if not v:
+        return ""
+    try:
+        return ctypes.wstring_at(v)[:200]
+    finally:
+        oleaut32.SysFreeString(v)
+
+
+def _programa(pid: int) -> str:
+    h = kernel32.OpenProcess(0x1000, False, pid)
+    if not h:
+        return ""
+    try:
+        ruta, n = ctypes.create_unicode_buffer(1024), wintypes.DWORD(1024)
+        return PureWindowsPath(ruta.value).name.lower() if kernel32.QueryFullProcessImageNameW(h, 0, ruta, byref(n)) else ""
+    finally:
+        kernel32.CloseHandle(h)
+
+
+def _arriba_del_todo(r: wintypes.RECT) -> bool:
+    """En la franja de pestañas y direcciones: una pagina web no puede dibujar ahi."""
+    v, h = wintypes.RECT(), user32.GetForegroundWindow()
+    if not h or not user32.GetWindowRect(h, byref(v)):
+        return False
+    return 0 <= (r.top + r.bottom) / 2 - v.top <= 80 * (user32.GetDpiForWindow(h) or 96) / 96
+
+
+class Inestable(Exception):
+    """La ventana activa estaba cambiando o no contesta: hay que volver a leer."""
+
+
+def _pid(h) -> int:
+    p = wintypes.DWORD()
+    user32.GetWindowThreadProcessId(h, byref(p))
+    return p.value
+
+
+def _seleccion(el, clase: str) -> int | None:
+    """Cuantos caracteres hay seleccionados (los que se borrarian al escribir);
+    None si no se puede saber. Cuenta, no guarda el texto."""
+    if clase == "Scintilla":
+        h = c_void_p()
+        _metodo(el, 36, POINTER(c_void_p))(el, byref(h))  # NativeWindowHandle
+        extremos = []
+        for mensaje in (2143, 2145):  # SCI_GETSELECTIONSTART, SCI_GETSELECTIONEND
+            r = c_size_t()
+            if not h or not user32.SendMessageTimeoutW(h, mensaje, 0, 0, 2, 500, byref(r)):
+                return None
+            extremos.append(r.value)
+        return abs(extremos[1] - extremos[0])
+    patron, lista, rango = c_void_p(), c_void_p(), c_void_p()
+    try:
+        _metodo(el, 16, c_int, POINTER(c_void_p))(el, 10014, byref(patron))  # TextPattern
+        if not patron:
+            return None
+        _metodo(patron, 5, POINTER(c_void_p))(patron, byref(lista))  # GetSelection
+        if not lista:
+            return None
+        total = 0
+        for i in range(_entero(lista, 3)):
+            rango = c_void_p()
+            _metodo(lista, 4, c_int, POINTER(c_void_p))(lista, i, byref(rango))
+            t = c_void_p()
+            _metodo(rango, 12, c_int, POINTER(c_void_p))(rango, 100_000, byref(t))  # GetText
+            if t:
+                total += oleaut32.SysStringLen(t)
+                oleaut32.SysFreeString(t)
+            _soltar(rango)
+        return total
+    except OSError:
+        return None
+    finally:
+        _soltar(lista)
+        _soltar(patron)
+
+
+def leer() -> dict | None:
+    """El elemento activo, como los que entiende la puerta de seguridad. None: no
+    dice que es. Inestable: aun no hay respuesta fiable (una app arrancando)."""
+    iniciado = ole32.CoInitializeEx(None, 0) >= 0
+    uia, el = c_void_p(), c_void_p()
+    try:
+        if ole32.CoCreateInstance(byref(CLSID_UIA), None, 1, byref(IID_UIA), byref(uia)) < 0:
+            return None
+        for indice in (61, 63):  # ConnectionTimeout y TransactionTimeout (de fabrica, 2 y 20 s)
+            _metodo(uia, indice, wintypes.DWORD)(uia, 800)
+        ventana = user32.GetForegroundWindow()
+        _metodo(uia, 8, POINTER(c_void_p))(uia, byref(el))  # GetFocusedElement
+        if not el or not ventana:
+            raise Inestable
+        rol = TIPOS.get(_entero(el, 21), "group")
+        nombre, ident, clase = _texto(el, 23), _texto(el, 29), _texto(el, 30)
+        pid = _entero(el, 20)
+        programa, delante = _programa(pid), _pid(ventana)
+        if pid != delante and _programa(delante) != "applicationframehost.exe":
+            raise Inestable  # el foco es de otra ventana que la que esta delante
+        datos = {"title": nombre, "id": ident, "programa": programa, "clase": clase}
+        if _entero(el, 35):
+            return {"role": "password", **datos}
+        editor = programa in EDITORES and (rol in ("document", "field") or clase == "Scintilla")
+        seleccion = _seleccion(el, clase) if editor or rol in ("document", "field") else 0
+        r = wintypes.RECT()
+        _metodo(el, 43, POINTER(wintypes.RECT))(el, byref(r))
+        direcciones = programa in NAVEGADORES and clase == "OmniboxViewViews" and _arriba_del_todo(r)
+        if user32.GetForegroundWindow() != ventana:
+            raise Inestable
+        if editor:
+            rol = "group"  # Enter aqui es una linea nueva
+        elif rol in ("group", "window", "image"):
+            return None  # no dice que es: mejor no saberlo y preguntar
+        elif rol in ("field", "combobox") and (direcciones or programa in BUSCADOR_WINDOWS):
+            rol = "AXSearchField"  # Enter aqui busca o abre: no envia nada
+        return {"role": rol, **datos, "editor": editor, "seleccion": seleccion}
+    except OSError as exc:
+        raise Inestable from exc
+    finally:
+        _soltar(el)
+        _soltar(uia)
+        if iniciado:
+            ole32.CoUninitialize()

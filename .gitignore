@@ -1,0 +1,5 @@
+motor/
+registros/
+descargas/
+__pycache__/
+*.pyc

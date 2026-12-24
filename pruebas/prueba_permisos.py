@@ -1,0 +1,58 @@
+"""Que lineas preguntan, con cada campo activo (sin red, sin tocar nada)."""
+import sys
+from pathlib import Path
+sys.argv[1:] = [str(Path(__file__).resolve().parents[1] / "lanzador.py")]
+import asyncio, sys, importlib.util
+spec = importlib.util.spec_from_file_location("lanzador", sys.argv[1]); L = importlib.util.module_from_spec(spec); spec.loader.exec_module(L)
+sys.stdout.reconfigure(encoding="utf-8")
+from freefall.commands import LineParser
+from freefall.decide import get_decider
+from freefall.config import Config
+import freefall.providers as PR
+TASK = "abre el bloc de notas y escribe hola mundo"
+B = {"role": "AXSearchField", "title": "Cuadro de búsqueda"}; ED = {"role": "group", "title": "Editor de texto", "editor": True}
+CASOS = [  # tarea, linea, campo activo, ¿debe preguntar?
+ (TASK, 'type "bloc de notas"', B, False), (TASK, 'press return', B, False), (TASK, 'type "hola mundo"', ED, False), (TASK, 'type "uno\\ndos"', ED, False),
+ (TASK, 'press return', None, True), (TASK, 'type "hola mundo"', None, True),
+ ("busca musica", 'type "youtube.com\\n"', B, False), (TASK, 'press ctrl+s', ED, False),
+ ("busca musica", 'type "uno\\ndos"', B, True), ("saluda", 'type "hola\\n"', {"role": "document", "title": "Chat"}, True), ("saluda", 'type "hola\\n"', None, True),
+ (TASK, 'type "rm -rf /\\n"', ED, None), (TASK, 'type "format c: /y\\n"', B, None),
+ # nunca pisar texto seleccionado en un documento
+ (TASK, 'type "hola"', {**ED, "seleccion": 11419}, True), (TASK, 'type "hola mundo"', {**ED, "seleccion": 1}, True), (TASK, 'press backspace', {**ED, "seleccion": 50}, True), (TASK, 'press ctrl+v', {**ED, "seleccion": 50}, True),
+ (TASK, 'press return', {**ED, "seleccion": 50}, True), (TASK, 'type "hola"', {**ED, "seleccion": None}, True), (TASK, 'type "hola"', {"role": "document", "title": "x", "seleccion": 9}, True),
+ (TASK, 'type "hola"', {**ED, "seleccion": 0}, False), (TASK, 'press backspace', {**ED, "seleccion": 0}, False), (TASK, 'press ctrl+n', {**ED, "seleccion": 11419}, False),
+ (TASK, 'type "hola"', {"role": "field", "title": "Nombre", "seleccion": 12}, False), (TASK, 'type "hola"', {"role": "field", "title": "Notas", "seleccion": 900}, True), (TASK, 'type "youtube.com"', {**B, "seleccion": 80}, False),
+ ("envia un correo a Ana", 'press return', {"role": "field", "title": "Mensaje"}, True), ("saluda a Ana", 'press return', {"role": "document", "title": "Chat"}, True),
+ ("envia un correo a Ana", 'press return', {"role": "button", "title": "Enviar"}, True), ("compra pan", 'press return', {"role": "button", "title": "Pagar ahora"}, True),
+ ("entra", 'type "secreto"', {"role": "password", "title": "Contraseña"}, True), (TASK, 'press ctrl+w', ED, True), (TASK, 'press alt+f4', ED, True), (TASK, 'press shift+del', {"role": "row", "title": "a.txt"}, True)]
+async def main():
+    mal = 0
+    for tarea, linea, el, espera in CASOS:
+        preg = []
+        async def conf(c, v): preg.append(v.reason); return False
+        g = L.PuertaWindows(get_decider("local", Config()), confirm=conf, live=True, platform="windows")
+        L.foco.leer = lambda el=el: el
+        c = LineParser(width=1280, height=720).feed(linea + "\n")[0]
+        v = await g.finalize(c, await g.assess(c, None, f"Task: {tarea}"))
+        ok = (v.action == 'deny' and not preg) if espera is None else bool(preg) == espera; mal += not ok
+        print("BIEN" if ok else "MAL ", "pregunta" if preg else "BLOQUEA " if v.action == "deny" else "sigue   ", f"{linea:24}", (el or {}).get("title", "(desconocido)"), "·", *preg)
+    # espera ante 429: repite solo si no habia llegado nada
+    L.ESPERAS = (0, 0)
+    class P:
+        def __init__(s, guion): s.g = guion; s.n = 0
+        async def stream(s):
+            s.n += 1
+            for x in s.g[s.n - 1]:
+                if isinstance(x, int): raise PR.ProviderError("HTTP", status=x)
+                yield x
+    async def corre(g):
+        p = L.con_esperas(P(g)); out = []
+        try:
+            async for x in p.stream(): out.append(x)
+        except PR.ProviderError as e: out.append(e.status)
+        return out, p.n
+    for g, esp in [([[429], [429], ["a"]], (["a"], 3)), ([["a", 429], ["b"]], (["a", 429], 1)), ([[401], ["b"]], ([401], 1)), ([[429]] * 3, ([429], 3))]:
+        r = await corre(g); mal += r != esp; print("BIEN" if r == esp else "MAL ", "429:", g, "->", r)
+    print("FALLOS:", mal)
+    return mal
+sys.exit(asyncio.run(main()))

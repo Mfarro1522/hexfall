@@ -1,0 +1,23 @@
+# Ajustes de Freefall. Formato original del proyecto (src/freefall/config.py).
+# La clave NO esta aqui: se lee de Pi Agent al arrancar.
+
+# Modelo que mira la pantalla y decide. Cambia solo lo que va tras "anthropic:"
+# (es el formato de la API de MiniMax, no la empresa Anthropic).
+# Con vision en tu cuenta: MiniMax-M3.1-Flash, MiniMax-M4, MiniMax-M3, DeepSeek-Flash
+provider = "anthropic:MiniMax-M3.1-Flash"
+
+decider = "local"        # lanzador.py le anade la verificacion final con MiniMax
+stt = "off"
+stt_language = "es"
+
+max_turns = 40           # el original son 10: poco para tareas largas
+max_seconds = 900.0
+max_tokens = 2000
+confirmations = true     # pregunta solo antes de enviar, borrar, pagar o escribir claves
+
+
+[base_urls]
+anthropic = "https://api.minimax.io/anthropic/v1"
+
+[keys]
+anthropic = "FREEFALL_MINIMAX_KEY"   # nombre de la variable en memoria, no la clave
