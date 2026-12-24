@@ -16,7 +16,7 @@ AQUI = Path(__file__).resolve().parent
 POSICION = AQUI / "registros" / "posicion.json"
 MARCA_AGENTE = 0x05C7D1FE  # _win32.OUR_TAG: los clics del agente llevan esta marca
 AVISO, INVOCAR = 0x8001, 0x8002
-CLASE = "Hexfall"
+CLASE = os.environ.get("HEXFALL_NOMBRE", "Hexfall")  # otro nombre: una copia de pruebas que no se cruza con la tuya
 TOPMOST, CAPAS, NO_ACTIVA, EN_BARRA, HERRAMIENTA, TRASPASA = 0x8, 0x80000, 0x08000000, 0x40000, 0x80, 0x20
 
 u = ctypes.WinDLL("user32", use_last_error=True)

@@ -27,6 +27,8 @@ def crear(ui):
             if v == "open" and self.live and not self.killswitch.stopped:
                 ui.poner("trabaja", f"Abriendo {a['text'].split('://')[-1].split('/')[0]}", "Parar")
                 problema = await asyncio.to_thread(abrir.abrir, a["text"])
+                if not problema:
+                    Cerebro.actual.elegir(foco.user32.GetForegroundWindow())
                 res = brazo.ExecResult(cmd)
                 res.posted_t, res.injected = self.clock.now(), True
                 if problema:  # no es motivo para rendirse: que el modelo lo sepa y busque otra forma
@@ -42,6 +44,8 @@ def crear(ui):
             await asyncio.sleep(ui.puntero_a(x, y))
             if self.killswitch.stopped:
                 return await super().execute(cmd, frame)  # el original dice que esta parado
+            if v in ("click", "double", "drag") and (h := foco.dentro_de(x, y)):
+                Cerebro.actual.elegir(h)
             simple = v == "click" and a.get("button", "left") == "left" and a.get("count", 1) == 1
             repetido = self._sin_raton and abs(self._sin_raton[0] - x) < 15 and abs(self._sin_raton[1] - y) < 15
             self._sin_raton = None

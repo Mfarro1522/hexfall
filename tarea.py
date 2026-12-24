@@ -370,8 +370,57 @@ class Cerebro(cerebro.Brain):
         self.hints += self.private_hints
         return await super()._turn(turn)
 
+    # ---- no escribir en tus ventanas si no toca. Lo que ya tenias abierto es tuyo: antes de
+    # mandarle teclas, el agente tiene que haberlo elegido (con open, o pulsando dentro).
+    _tuyas: frozenset = frozenset()
+    _elegidas: set = frozenset()
+    _motivo = None
+
+    def elegir(self, h) -> None:
+        self._elegidas |= {h}
+
+    def _fuera_de_sitio(self, cmd) -> str | None:
+        """Por que esta linea no debe ir a la ventana de delante, o None."""
+        if cmd.verb not in ("type", "press") or self.cfg.dry_run or self._releasing:
+            return None
+        teclas = set(cmd.args.get("keys", ()))
+        if teclas == {"option", "tab"}:
+            return 'alt+tab only flips between two windows. Use open "Name" or open "https://...".'
+        if "cmd" in teclas or (teclas and teclas <= {"escape", "volumeup", "volumedown", "mute"}):
+            return None  # Inicio y el volumen no son de ninguna ventana
+        h = foco.user32.GetForegroundWindow()
+        if h in self._elegidas or h not in self._tuyas:
+            return None  # la eligio, o se ha abierto durante la tarea
+        return (
+            f"the window in front is {foco.nombre(foco.programa_delante())}, which the user already had open and you have not chosen. "
+            'If the Task needs another app or a web page, go there first with open "Name" or open "https://...". '
+            "Only if the Task is about this very window, click the place inside it where the text goes, then type."
+        )
+
+    def refuses(self, cmd):
+        self._motivo = None
+        if super().refuses(cmd):
+            return True
+        self._motivo = self._fuera_de_sitio(cmd)
+        return self._motivo is not None
+
+    def _refuse(self, cmd, timing, assessment):
+        if self._motivo is None:
+            return super()._refuse(cmd, timing, assessment)
+        self._not_run(cmd)
+        if assessment is not None:
+            assessment.cancel()
+        timing.dispatched_t = self.clock.now()
+        timing.extra["verdict"] = "deny"
+        self._refused_turn = True  # las lineas que quedan de este paso contaban con esta
+        self.confirmed.append(f"{cmd.as_written} (refused)")
+        self.feedback.append(f"{cmd.as_written} refused: {self._motivo} The rest of that turn was skipped.")
+        self.print(f"  FUERA DE SITIO: {cmd.verb} en {foco.nombre(foco.programa_delante())}, no enviado")
+        self._finish_timing(timing)
+
     async def run(self, task):
         Cerebro.actual = self
+        self._tuyas, self._elegidas = frozenset(h for h, _, _ in abrir.ventanas()), set()
         Cerebro.resultado = await super().run(task)
         return Cerebro.resultado
 

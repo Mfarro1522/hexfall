@@ -19,6 +19,9 @@ Un compañero flotante: le dices algo y lo hace en tu PC. Hex es su oído y Free
 | Verde | Terminó y lo comprobó |
 | Rojo | Algo falló |
 
+Lo que ya tenías abierto es tuyo: no escribe ahí si antes no lo ha elegido (con `open` o pulsando dentro).
+Si hay un cambio nuevo en el repo, se reinicia solo con él en la siguiente orden.
+
 ## Piezas
 
 | Archivo | Qué hace |

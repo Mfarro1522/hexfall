@@ -4,6 +4,7 @@ import contextlib
 import ctypes
 import os
 import queue
+import subprocess
 import sys
 import threading
 import time
@@ -36,12 +37,21 @@ def final(estado: str, texto: str) -> tuple[str, str]:
     return color, dicho
 
 
+def version() -> str:
+    """El ultimo cambio guardado en el repo: si es otro que al abrir, hay version nueva."""
+    try:
+        return (AQUI / ".git" / "refs" / "heads" / "main").read_text(encoding="ascii").strip()
+    except OSError:
+        return ""
+
+
 class Hexfall:
     def __init__(self):
         self.ui = ventana.Interfaz(self.tocar)
         self.cola: queue.Queue = queue.Queue()
         self.cancelar, self.basta = threading.Event(), threading.Event()
         self.fase = "quieto"  # quieto | escuchando | mostrando | trabajando
+        self.version = version()
         self.pendiente = None  # (orden, pregunta) cuando el agente necesita una respuesta
 
     # ------------------------------------------ lo que tocas (hilo de ventanas)
@@ -110,7 +120,9 @@ class Hexfall:
         A.esperando = lambda s: self.ui.poner("piensa", f"MiniMax pide ir más despacio: sigo en {s} s", "Parar")
         A.preguntar = self.ui.preguntar
         threading.Thread(target=self.vigilar_tecla, daemon=True).start()
-        if self.fase == "quieto" and "--callado" not in sys.argv:
+        if "--orden" in sys.argv:
+            self.cola.put(("orden", sys.argv[sys.argv.index("--orden") + 1]))
+        elif self.fase == "quieto" and "--callado" not in sys.argv:
             self.cola.put(("oir", None))  # al abrirse ya escucha
         while True:
             try:
@@ -120,6 +132,9 @@ class Hexfall:
                     self.ui.poner("reposo")  # sin texto: que no estorbe
                 continue
             if que == "salir":
+                break
+            if version() != self.version:
+                self.renovar(dato if que == "orden" else None)
                 break
             try:
                 if que == "oir" and self.fase == "quieto":
@@ -135,6 +150,13 @@ class Hexfall:
                 if self.fase != "sin clave":
                     self.fase = "quieto"
         self.ui.cerrar()
+
+    def renovar(self, orden: str | None) -> None:
+        """Hay version nueva: se abre otra vez con ella y sigue donde estaba."""
+        self.ui.poner("piensa", "Actualizándome…")
+        mas = ["--orden", orden] if orden else []
+        subprocess.Popen([sys.executable, "-I", "-B", str(AQUI / "hexfall.py"), "--tras", str(os.getpid()), *mas],
+                         creationflags=0x8, close_fds=True)
 
     def oir(self, pulsada) -> None:
         self.cancelar.clear()
@@ -184,7 +206,11 @@ def main() -> None:
     registros = AQUI / "registros"
     registros.mkdir(exist_ok=True)
     k = ctypes.WinDLL("kernel32", use_last_error=True)
-    k.CreateMutexW(None, False, "Local\\Hexfall")
+    if "--tras" in sys.argv:  # la version anterior se esta cerrando
+        k.OpenProcess.restype = ctypes.c_void_p
+        if p := k.OpenProcess(0x100000, False, int(sys.argv[sys.argv.index("--tras") + 1])):
+            k.WaitForSingleObject(ctypes.c_void_p(p), 10_000)
+    k.CreateMutexW(None, False, f"Local\\{ventana.CLASE}")
     if ctypes.get_last_error() == 183:
         if otra := ventana.u.FindWindowW(ventana.CLASE, None):
             ventana.u.PostMessageW(otra, ventana.INVOCAR, 0, 0)  # ya esta abierto: que escuche

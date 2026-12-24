@@ -261,6 +261,16 @@ def pulsar(x: float, y: float) -> bool:
     return False
 
 
+def dentro_de(x: float, y: float):
+    """La ventana de ese punto. None en su barra de titulo: pulsar ahi la trae delante,
+    pero no dice que se quiera escribir en ella."""
+    h = user32.GetAncestor(user32.WindowFromPoint(wintypes.POINT(int(x), int(y))), 2)
+    r = wintypes.RECT()
+    if not h or not user32.GetWindowRect(h, byref(r)):
+        return None
+    return h if y - r.top > 44 * (user32.GetDpiForWindow(h) or 96) / 96 else None
+
+
 def es_nuestro() -> bool:
     """El raton esta sobre una ventana de Hexfall."""
     p = wintypes.POINT()
