@@ -1,26 +1,19 @@
-"""Freefall en modo real con MiniMax.
+"""Una tarea de principio a fin, con el Freefall original (nucleo/) sin modificarlo.
 
-Usa `freefall run --live` del proyecto original sin modificarlo. Aqui solo hay:
-  1. la clave de MiniMax, leida de Pi Agent y solo en memoria;
-  2. la ventana de confirmacion (Si/No) en lugar de la pregunta en la terminal,
-     para que despues el foco vuelva a la aplicacion y no a la consola;
-  3. el campo activo de Windows (foco.py), para preguntar solo cuando importa;
-  4. la comprobacion de "tarea terminada" hecha por MiniMax mirando la pantalla.
+Lo que se le anade, enganchado desde fuera:
+  - la clave de MiniMax, leida de Pi Agent y solo en memoria;
+  - que se va a pulsar y donde se escribe (foco.py), para preguntar solo cuando importa;
+  - la comprobacion de "terminado" hecha por MiniMax mirando la pantalla;
+  - avisos para la interfaz: pensando, comprobando, esperando, preguntando.
 """
 
 import asyncio
 import contextlib
-import ctypes
 import json
-import msvcrt
 import os
-import queue
-import re
 import sys
 import threading
 import time
-import tomllib
-from ctypes import wintypes
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -28,7 +21,7 @@ sys.path.insert(0, str(AQUI / "nucleo"))  # el Freefall original; motor\\ pone P
 sys.path.append(str(AQUI))
 
 import foco  # noqa: E402
-import voz  # noqa: E402
+import freefall.brain as paquete_cerebro  # noqa: E402
 import freefall.brain.loop as cerebro  # noqa: E402
 import freefall.decide as decide  # noqa: E402
 import freefall.providers as providers  # noqa: E402
@@ -36,23 +29,20 @@ import freefall.safety as safety  # noqa: E402
 import freefall.tasks as tareas  # noqa: E402
 from freefall import cli  # noqa: E402
 from freefall.act import interrupt  # noqa: E402
-from freefall.commands import describe_command  # noqa: E402
+from freefall.act.mapping import Mapping  # noqa: E402
 from freefall.safety.gate import TEXT_VERBS, SafetyGate, Verdict, has_line_break, presses_focus  # noqa: E402
 
 CLAVE = "FREEFALL_MINIMAX_KEY"
 ESC = 0x1B
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-user32.GetForegroundWindow.restype = wintypes.HWND
-user32.SetForegroundWindow.argtypes = [wintypes.HWND]
-user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-user32.MessageBoxTimeoutW.argtypes = [
-    wintypes.HWND, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.UINT, wintypes.WORD, wintypes.DWORD]
-MB_SI_NO, MB_AVISO, MB_NO_POR_DEFECTO, MB_DELANTE, MB_ENCIMA = 0x4, 0x30, 0x100, 0x10000, 0x40000
-SI = 6
-MINIMIZAR, MOSTRAR_SIN_FOCO = 6, 4
-MB_ACEPTAR_CANCELAR, CANCELAR = 0x1, 2
-CONSOLAS = {"ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS"}
+
+
+class Avisos:
+    """Lo que la interfaz quiere saber. Se llaman desde el hilo de la tarea."""
+
+    pensando = staticmethod(lambda: None)
+    comprobando = staticmethod(lambda: None)
+    esperando = staticmethod(lambda segundos: None)
+    preguntar = staticmethod(lambda texto: False)  # sin interfaz, nadie puede decir que si
 
 
 # ---------------------------------------------------------------- clave
@@ -71,39 +61,57 @@ class Pregunta:
         return cls.abierta or time.monotonic() - cls.cerrada < 0.4
 
 
-def preguntar(texto: str, espera_ms: int = 60_000) -> bool:
-    """Si/No por encima de todo; "No" por defecto y si nadie responde. Solo vale
-    un Si si la aplicacion que estaba delante vuelve a estarlo: asi lo siguiente
-    que se escriba nunca cae en otra ventana."""
-    antes = user32.GetForegroundWindow()
-    Pregunta.abierta = True
-    try:
-        r = user32.MessageBoxTimeoutW(
-            None, texto, "Freefall necesita tu permiso",
-            MB_SI_NO | MB_AVISO | MB_NO_POR_DEFECTO | MB_DELANTE | MB_ENCIMA, 0, espera_ms)
-    finally:
-        Pregunta.abierta, Pregunta.cerrada = False, time.monotonic()
-    if r != SI:
-        return False
-    for _ in range(20):
-        if user32.GetForegroundWindow() == antes:
-            return True
-        user32.SetForegroundWindow(antes)
-        time.sleep(0.05)
-    return False
+MOTIVOS = (  # (en el motivo del proyecto, dicho para ti)
+    ("payment", "Es un pago."), ("credentials", "Son datos de acceso."), ("signature", "Es una firma."),
+    ("quits or closes", "Cierra algo que tienes abierto."), ("deletes", "Borra algo."),
+    ("borraría", None), ("no puedo ver", None), ("Return", "Enter podría enviarlo."),
+    ("focused element is unknown", "No sé en qué campo caería."), ("risk", "Podría enviar, borrar o pagar algo."),
+)
+
+
+TECLAS = {"return": "Enter", "delete": "Retroceso", "forwarddelete": "Supr", "control": "Ctrl", "option": "Alt", "shift": "Mayús",
+          "cmd": "Windows", "space": "Espacio", "escape": "Esc", "tab": "Tab"}
+
+
+def frase(cmd, motivo: str, el: dict | None) -> str:
+    """La pregunta del flotante: que va a hacer y por que lo pregunta."""
+    a, nombre = cmd.args, (el or {}).get("title") or ""
+    corto = lambda t: t if len(t) <= 40 else t[:38] + "…"  # noqa: E731
+    if (el or {}).get("role") == "password":
+        que = "¿Escribo en el campo de contraseña?"
+    elif cmd.verb == "type":
+        que = f"¿Escribo «{corto(' '.join(a['text'].split()))}»?"
+    elif cmd.verb == "press":
+        que = f"¿Pulso {' + '.join(TECLAS.get(k, k) for k in a['keys'])}{f' en «{corto(nombre)}»' if nombre else ''}?"
+    elif cmd.verb in ("click", "double"):
+        que = f"¿Pulso «{corto(nombre)}»?" if nombre else "¿Pulso ahí?"
+    else:
+        que = f"¿Hago esto: {corto(cmd.raw)}?"
+    for clave, dicho in MOTIVOS:
+        if clave in motivo:
+            return f"{que} {dicho or motivo[0].upper() + motivo[1:] + '.'}"
+    return que
 
 
 async def confirmar(cmd, verdict) -> bool:
-    return await asyncio.to_thread(
-        preguntar, f"Freefall quiere hacer esto:\n\n{describe_command(cmd)}\n\nMotivo: {verdict.reason}\n\n¿Permitirlo?")
+    Pregunta.abierta = True
+    try:
+        return await asyncio.to_thread(Avisos.preguntar, frase(cmd, verdict.reason, PuertaWindows.elemento))
+    finally:
+        Pregunta.abierta, Pregunta.cerrada = False, time.monotonic()
 
 
+raton_en_uso = threading.Event()  # el agente esta usando el raton de verdad ahora mismo
 _handle = interrupt.UserInputMonitor.handle
 
 
 def handle(self, kind, keycode, tagged, now=None):
     # Tu clic en Si/No no es "tomar el control". Esc dos veces sigue parando todo.
     if Pregunta.respondiendo() and keycode != ESC:
+        return
+    # Mover tu raton no molesta al agente, que tiene su puntero. Un clic o una tecla si lo
+    # pausan: cambian la ventana activa.
+    if kind in ("mouse_move", "scroll") and not raton_en_uso.is_set():
         return
     _handle(self, kind, keycode, tagged, now)
 
@@ -126,8 +134,8 @@ def perderia_texto(el: dict) -> str:
     solo una larga."""
     n, documento = el.get("seleccion", 0), el.get("editor") or el["role"] == "document"
     if n is None:
-        return "no puedo ver si hay texto seleccionado que se borraria" if documento else ""
-    return f"borraria {n} caracteres que estan seleccionados" if n > (0 if documento else 200) else ""
+        return "no puedo ver si hay texto seleccionado que se borraría" if documento else ""
+    return f"borraría {n} caracteres seleccionados" if n > (0 if documento else 200) else ""
 
 
 async def campo_activo(limite_s: float = 6.0) -> dict | None:
@@ -148,6 +156,7 @@ class PuertaWindows(SafetyGate):
     los que pueden enviar algo, y ademas reconoce los campos de contraseña."""
 
     _activo = None  # (linea, elemento) mientras se decide esa linea
+    elemento = None  # sobre que actua la linea que se esta decidiendo
 
     def rule_check(self, cmd, held=()):
         v = super().rule_check(cmd, held)
@@ -166,11 +175,21 @@ class PuertaWindows(SafetyGate):
 
     async def finalize(self, cmd, v):
         datos = self.__dict__.get("_planes", {}).pop(id(cmd), None)
+        PuertaWindows.elemento = None
+        if self.live and datos and datos[0] and cmd.verb in ("click", "double") and "x" in cmd.args and v.action != "deny":
+            # El nombre del boton, que en la captura solo ve el modelo: "Enviar" o "Pagar" preguntan.
+            frame, context, plan = datos
+            boton = await asyncio.to_thread(foco.en_punto, *Mapping.for_frame(frame).to_global(cmd.args["x"], cmd.args["y"]))
+            if boton is not None:
+                PuertaWindows.elemento = boton
+                print(f"  destino: {boton['programa']} ({boton['role']})", flush=True)
+                v = await super().assess(cmd, frame, context, **{**plan, "targets": [boton]})
         teclado = presses_focus(cmd) or pisa_seleccion(cmd)
         if self.live and datos and teclado and v.action != "deny" and not v.force:
             elemento = await campo_activo()
             # Al registro: donde cae cada tecla (programa y tipo de campo, nunca su texto).
             print(f"  destino: {elemento.get('programa')} ({elemento['role']})" if elemento else "  destino: desconocido", flush=True)
+            PuertaWindows.elemento = elemento
             if elemento is not None:
                 frame, context, plan = datos
                 self._activo = (cmd, elemento)
@@ -187,12 +206,14 @@ class PuertaWindows(SafetyGate):
 ESPERAS = (5, 10, 20, 30)
 
 
-def con_esperas(provider):
+def con_esperas(provider, piensa=True):
     """MiniMax corta las rafagas con un 429 que se pasa solo. Espera y repite, pero
     solo si aun no habia llegado nada: asi ninguna accion se ejecuta dos veces."""
     original = provider.stream
 
     async def stream(*a, **k):
+        if piensa:
+            Avisos.pensando()
         for espera in (*ESPERAS, None):
             empezado = False
             try:
@@ -204,6 +225,7 @@ def con_esperas(provider):
                 if empezado or espera is None or getattr(exc, "status", None) != 429:
                     raise
                 print(f"espera: {espera} s por el limite de MiniMax", flush=True)
+                Avisos.esperando(espera)
                 await asyncio.sleep(espera)
 
     provider.stream = stream
@@ -237,10 +259,9 @@ class Decisor:
 
     def __init__(self, config):
         from freefall.decide.structured import StructuredDecider
-        from freefall.providers import get_provider
 
         self.local = _get_decider("local", config)
-        self.modelo = StructuredDecider(ConMasTokens(get_provider(config.provider, config)))
+        self.modelo = StructuredDecider(ConMasTokens(con_esperas(_get_provider(config.provider, config), piensa=False)))
 
     async def decide(self, questions, *, text="", images=(), state=None):
         if [q.name for q in questions] == ["step_done"]:
@@ -249,6 +270,7 @@ class Decisor:
                 a = (await self.local.decide(questions, text=text))[0]
                 a.probability = 0.0
                 return [a]
+            Avisos.comprobando()
             return await self.modelo.decide(questions, text=text + JUEZ, images=images, state=state)
         return await self.local.decide(questions, text=text, images=images, state=state)
 
@@ -277,7 +299,25 @@ _get_decider = decide.get_decider
 _get_provider = providers.get_provider
 
 
+class Cerebro(cerebro.Brain):
+    resultado = None  # como acabo la ultima tarea, con su texto entero
+
+    async def run(self, task):
+        Cerebro.resultado = await super().run(task)
+        return Cerebro.resultado
+
+
+class Freno(safety.KillSwitch):
+    actual = None
+
+    def __init__(self, *a, **k):
+        super().__init__(*a, **k)
+        Freno.actual = self
+
+
 def instalar() -> None:
+    paquete_cerebro.Brain = Cerebro
+    safety.KillSwitch = Freno
     safety.terminal_confirm = confirmar
     safety.SafetyGate = PuertaWindows
     tareas.TaskStore = solo_esta_tarea
@@ -287,174 +327,30 @@ def instalar() -> None:
     decide.get_decider = lambda spec, config=None: Decisor(config)
 
 
-# --------------------------------------------------------------- consola
-ESTADOS = {
-    "done": "Listo, comprobado en pantalla",
-    "asked": "Freefall te pregunta",
-    "unverified": "Dice que termino, pero no se pudo comprobar",
-    "max_turns": "Se quedo sin pasos antes de terminar",
-    "timeout": "Se acabo el tiempo",
-    "stopped": "Detenido",
-    "stuck": "Se atasco repitiendo lo mismo",
-    "error": "Error",
-}
+def parar() -> None:
+    if Freno.actual:
+        Freno.actual.trigger("parado desde Hexfall")
 
 
-class Salida:
-    """Todo va al registro; en pantalla, solo lo que importa."""
-
-    encoding = "utf-8"
-
-    def __init__(self, consola, archivo):
-        self.consola, self.archivo, self.resto = consola, archivo, ""
-
-    def write(self, s):
-        self.archivo.write(s)
-        self.resto += s
-        while "\n" in self.resto:
-            linea, self.resto = self.resto.split("\n", 1)
-            if texto := resumen(linea):
-                print(texto, file=self.consola, flush=True)
-        return len(s)
-
-    def flush(self):
-        self.archivo.flush()
-
-    def isatty(self):
-        return False
-
-
-def resumen(linea: str) -> str | None:
-    linea = re.sub(r"^\[\s*[\d.]+\] ", "", linea)
-    if m := re.match(r'say: "(.*)"$', linea):
-        return f"  Freefall: {m[1]}"
-    if m := re.match(r"espera: (\d+) s", linea):
-        return f"  MiniMax pide ir mas despacio: espero {m[1]} s y sigo."
-    if "HTTP 429" in linea:
-        return "  MiniMax ha puesto un limite a tu plan por ahora. Espera un poco y repite la tarea."
-    if m := re.match(r"result: (\w+) after (\d+) turn\(s\), (\d+) command\(s\)(.*)$", linea):
-        return f"\n  {ESTADOS.get(m[1], m[1])} ({m[2]} pasos, {m[3]} acciones){m[4]}"
-    if linea.startswith(("KILL SWITCH", "refusing", "capture unavailable", "error:", "warning:", "  why:")):
-        return f"  {linea.strip()}"
-    return None
-
-
-def ventana_consola():
-    """La ventana donde se abrio Freefall, si es una consola."""
-    h = user32.GetForegroundWindow()
-    clase = ctypes.create_unicode_buffer(64)
-    user32.GetClassNameW(h, clase, 64)
-    return h if clase.value in CONSOLAS else None
-
-
-def ejecutar(tarea: str, extra=("--live", "--yes-live"), consola=None) -> int:
+def hacer(orden: str, dictada: bool = False, extra=("--live", "--yes-live")):
+    """Hace la tarea. Devuelve (estado, texto): done, asked, unverified, max_turns,
+    timeout, stopped, stuck o error. Todo lo que pasa va a registros."""
     registros = AQUI / "registros"
     registros.mkdir(exist_ok=True)
-    consola = consola or ventana_consola()
-    if consola:
-        user32.ShowWindow(consola, MINIMIZAR)  # si no, taparia la pantalla y recibiria las teclas
-        time.sleep(0.4)
-    with open(registros / f"{time.strftime('%Y%m%d-%H%M%S')}.log", "w", encoding="utf-8") as f:
-        salida = Salida(sys.stdout, f)
+    Cerebro.resultado = None
+    por_voz.set() if dictada else por_voz.clear()
+    ruta = registros / f"{time.strftime('%Y%m%d-%H%M%S')}.log"
+    with open(ruta, "w", encoding="utf-8", buffering=1) as f, contextlib.redirect_stdout(f), contextlib.redirect_stderr(f):
         try:
-            with contextlib.redirect_stdout(salida), contextlib.redirect_stderr(salida):
-                return cli.main(["run", *extra, "--config", str(AQUI / "config.toml"),
-                                 "--runs-dir", str(registros), "--text", tarea])
+            cli.main(["run", *extra, "--config", str(AQUI / "config.toml"), "--runs-dir", str(registros), "--text", orden])
+        except Exception as exc:
+            import traceback
+
+            traceback.print_exc()
+            return "error", type(exc).__name__
         finally:
-            if consola:
-                user32.ShowWindow(consola, MOSTRAR_SIN_FOCO)
-
-
-def confirmar_oido(texto: str) -> bool:
-    """Lo que entendio Hex, unos segundos a la vista. Esc cancela; sin respuesta, sigue."""
-    Pregunta.abierta = True
-    try:
-        r = user32.MessageBoxTimeoutW(
-            None, f"{texto}\n\nEmpiezo en un momento. Esc para cancelar.", "Freefall te ha oido",
-            MB_ACEPTAR_CANCELAR | MB_DELANTE | MB_ENCIMA, 0, 2500)
-    finally:
-        Pregunta.abierta, Pregunta.cerrada = False, time.monotonic()
-    return r != CANCELAR
-
-
-def leer_orden(ordenes: queue.Queue) -> tuple[str, str]:
-    """La siguiente orden, escrita aqui o dicha a Hex: (origen, texto)."""
-    escrito = ""
-    while True:
-        try:
-            return ordenes.get(timeout=0.03)
-        except queue.Empty:
-            pass
-        while msvcrt.kbhit():
-            c = msvcrt.getwch()
-            if c in "\x00\xe0":
-                msvcrt.getwch()  # flechas y teclas de funcion
-            elif c in "\r\n":
-                print()
-                return "teclado", escrito.strip()
-            elif c == "\x03":
-                raise KeyboardInterrupt
-            elif c == "\x08":
-                if escrito:
-                    escrito = escrito[:-1]
-                    print("\b \b", end="", flush=True)
-            elif c.isprintable():
-                escrito += c
-                print(c, end="", flush=True)
-
-
-def activar_voz(ordenes: queue.Queue, ocupado: threading.Event) -> str:
-    nombre = tomllib.loads((AQUI / "voz.toml").read_text(encoding="utf-8"))["tecla"]
-    if falta := voz.preparar():
-        return f"Voz apagada: {falta}"
-    voz.vigilar(voz.TECLAS[nombre], ocupado, lambda t, e: ordenes.put(("voz", t) if t else ("aviso", e)))
-    return f"Para hablar, mantén pulsado {nombre.capitalize()}, di la orden y suelta."
-
-
-def main() -> int:
-    sys.stdout.reconfigure(encoding="utf-8")
-    try:
-        cargar_clave()
-    except (OSError, ValueError, KeyError):
-        print("No encuentro la clave de MiniMax en Pi Agent (~/.pi/agent/auth.json).")
-        return 2
-    instalar()
-    if len(sys.argv) > 1:
-        return ejecutar(" ".join(sys.argv[1:]))
-    consola, ordenes, ocupado = ventana_consola(), queue.Queue(), threading.Event()
-    print("\n  FREEFALL · modo real · MiniMax\n")
-    print(f"  {activar_voz(ordenes, ocupado)}")
-    print("  O escribe aqui lo que quieres que haga. Usa tu raton y tu teclado.")
-    print("  Esc dos veces lo para todo. Si mueves el raton, espera a que termines.")
-    print("  Mientras trabaja envia capturas de toda tu pantalla a MiniMax: cierra antes lo privado.\n")
-    while True:
-        print("  ¿Que hago? > ", end="", flush=True)
-        try:
-            origen, tarea = leer_orden(ordenes)
-        except KeyboardInterrupt:
-            return 0
-        if origen == "aviso":
-            print(f"\n  {tarea}")
-            continue
-        if origen == "voz":
-            print(f"(voz) {tarea}")
-        if tarea.lower().strip(" .") in {"salir", "/salir", "exit"}:
-            return 0
-        if not tarea:
-            continue
-        ocupado.set()
-        try:
-            if origen == "voz" and not confirmar_oido(tarea):
-                print("  Cancelado.")
-                continue
-            if origen == "voz":
-                por_voz.set()
-            ejecutar(tarea, consola=consola)
-        finally:
-            por_voz.clear()
-            ocupado.clear()
-        print()
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+            raton_en_uso.clear()
+    if (r := Cerebro.resultado) is None:
+        ultima = [x for x in ruta.read_text(encoding="utf-8").splitlines() if x.strip()][-1:]
+        return "error", ultima[0] if ultima else "no arrancó"
+    return r.status, (r.error if r.status == "error" else r.summary) or r.error or ""

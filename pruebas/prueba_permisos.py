@@ -1,9 +1,9 @@
 """Que lineas preguntan, con cada campo activo (sin red, sin tocar nada)."""
 import sys
 from pathlib import Path
-sys.argv[1:] = [str(Path(__file__).resolve().parents[1] / "lanzador.py")]
+sys.argv[1:] = [str(Path(__file__).resolve().parents[1] / "tarea.py")]
 import asyncio, sys, importlib.util
-spec = importlib.util.spec_from_file_location("lanzador", sys.argv[1]); L = importlib.util.module_from_spec(spec); spec.loader.exec_module(L)
+spec = importlib.util.spec_from_file_location("tarea", sys.argv[1]); L = importlib.util.module_from_spec(spec); spec.loader.exec_module(L)
 sys.stdout.reconfigure(encoding="utf-8")
 from freefall.commands import LineParser
 from freefall.decide import get_decider
@@ -25,11 +25,25 @@ CASOS = [  # tarea, linea, campo activo, ¿debe preguntar?
  ("envia un correo a Ana", 'press return', {"role": "field", "title": "Mensaje"}, True), ("saluda a Ana", 'press return', {"role": "document", "title": "Chat"}, True),
  ("envia un correo a Ana", 'press return', {"role": "button", "title": "Enviar"}, True), ("compra pan", 'press return', {"role": "button", "title": "Pagar ahora"}, True),
  ("entra", 'type "secreto"', {"role": "password", "title": "Contraseña"}, True), (TASK, 'press ctrl+w', ED, True), (TASK, 'press alt+f4', ED, True), (TASK, 'press shift+del', {"role": "row", "title": "a.txt"}, True)]
+CLICS = [("abre youtube", {"role": "button", "title": "Reproducir", "programa": "chrome.exe"}, False), ("abre youtube", None, False),
+ ("saluda a Ana", {"role": "button", "title": "Enviar", "programa": "chrome.exe"}, True), ("mira zapatos", {"role": "button", "title": "Pagar ahora", "programa": "chrome.exe"}, True),
+ ("ordena mis fotos", {"role": "button", "title": "Eliminar", "programa": "explorer.exe"}, True), ("busca musica", {"role": "link", "title": "Bad (Shortened Version)", "programa": "chrome.exe"}, False)]
 async def main():
     mal = 0
+    from freefall.types import DisplayGeometry, Frame
+    cuadro = Frame(b"", 1280, 720, 0.0, display=DisplayGeometry(1, 0.0, 0.0, 1920.0, 1080.0, 1.0))
+    for tarea, boton, espera in CLICS:
+        preg = []
+        async def conf(c, v): preg.append(L.frase(c, v.reason, L.PuertaWindows.elemento)); return False
+        g = L.PuertaWindows(get_decider("local", Config()), confirm=conf, live=True, platform="windows")
+        L.foco.en_punto = lambda x, y, b=boton: b
+        c = LineParser(width=1280, height=720).feed("click 300 200\n")[0]
+        await g.finalize(c, await g.assess(c, cuadro, f"Task: {tarea}"))
+        ok = bool(preg) == espera; mal += not ok
+        print("BIEN" if ok else "MAL ", "clic en", (boton or {}).get("title"), "·", *preg)
     for tarea, linea, el, espera in CASOS:
         preg = []
-        async def conf(c, v): preg.append(v.reason); return False
+        async def conf(c, v): preg.append(L.frase(c, v.reason, L.PuertaWindows.elemento)); return False
         g = L.PuertaWindows(get_decider("local", Config()), confirm=conf, live=True, platform="windows")
         L.foco.leer = lambda el=el: el
         c = LineParser(width=1280, height=720).feed(linea + "\n")[0]

@@ -1,4 +1,4 @@
-# Ajustes de Freefall. Formato original del proyecto (src/freefall/config.py).
+# Ajustes de Hexfall. Formato original del proyecto (src/freefall/config.py).
 # La clave NO esta aqui: se lee de Pi Agent al arrancar.
 
 # Modelo que mira la pantalla y decide. Cambia solo lo que va tras "anthropic:"
@@ -6,7 +6,7 @@
 # Con vision en tu cuenta: MiniMax-M3.1-Flash, MiniMax-M4, MiniMax-M3, DeepSeek-Flash
 provider = "anthropic:MiniMax-M3.1-Flash"
 
-decider = "local"        # lanzador.py le anade la verificacion final con MiniMax
+decider = "local"        # tarea.py le anade la verificacion final con MiniMax
 stt = "off"
 stt_language = "es"
 

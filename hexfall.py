@@ -1,0 +1,205 @@
+"""Hexfall: un compañero flotante. Le dices algo y lo hace en tu PC."""
+
+import contextlib
+import ctypes
+import os
+import queue
+import sys
+import threading
+import time
+from pathlib import Path
+
+AQUI = Path(__file__).resolve().parent
+sys.path.insert(0, str(AQUI))
+import ventana  # noqa: E402
+
+u = ctypes.WinDLL("user32")
+CTRL_DERECHO = 0xA3
+AYUDA = "Pulsa o mantén Ctrl derecho"
+FINALES = {  # estado de Freefall: (color, que se dice si no hay texto)
+    "done": ("listo", "Hecho"), "unverified": ("error", "Creo que está, pero no pude comprobarlo"),
+    "max_turns": ("error", "Me quedé sin pasos antes de terminar"), "timeout": ("error", "Se acabó el tiempo"),
+    "stopped": ("reposo", "Parado"), "stuck": ("error", "Me atasqué repitiendo lo mismo"), "error": ("error", "Algo falló"),
+}
+
+
+def final(estado: str, texto: str) -> tuple[str, str]:
+    color, dicho = FINALES.get(estado, ("error", "Algo falló"))
+    if estado == "done":
+        return color, texto or dicho
+    if "429" in texto:
+        return color, "MiniMax tiene tu plan al límite: prueba en un rato"
+    if estado == "error" and any(p in texto for p in ("ConnectError", "connection", "Timeout")):
+        return color, "No llego a MiniMax: revisa tu conexión"
+    if estado == "error" and any(p in texto for p in ("401", "403", "API key")):
+        return color, "MiniMax no acepta la clave: revísala en Pi Agent"
+    return color, dicho
+
+
+class Hexfall:
+    def __init__(self):
+        self.ui = ventana.Interfaz(self.tocar)
+        self.cola: queue.Queue = queue.Queue()
+        self.cancelar, self.basta = threading.Event(), threading.Event()
+        self.fase = "quieto"  # quieto | escuchando | mostrando | trabajando
+        self.pendiente = None  # (orden, pregunta) cuando el agente necesita una respuesta
+
+    # ------------------------------------------ lo que tocas (hilo de ventanas)
+    def tocar(self, que: str) -> None:
+        if que.startswith("orden:"):
+            self.cola.put(("orden", que[6:]))
+        elif que in ("hex", "barra"):
+            if self.fase == "quieto":
+                self.cola.put(("oir", None))
+            elif self.fase == "escuchando":
+                self.basta.set()
+        elif que == "Cancelar":
+            self.cancelar.set()
+        elif que == "Parar":
+            self.motor.parar()
+        elif que == "registros":
+            os.startfile(AQUI / "registros")
+        elif que == "salir":
+            self.cancelar.set()
+            if self.fase == "trabajando":
+                self.motor.parar()
+            self.cola.put(("salir", None))
+
+    def vigilar_tecla(self) -> None:
+        """Mantener Ctrl derecho, solo, es hablar."""
+        def baja(vk):
+            return bool(u.GetAsyncKeyState(vk) & 0x8000)
+
+        def sola():
+            return not any(baja(k) for k in range(0x08, 0xDF) if k not in (CTRL_DERECHO, 0x11))
+
+        while True:
+            time.sleep(0.02)
+            if not baja(CTRL_DERECHO):
+                continue
+            t, vale = time.monotonic(), True
+            while baja(CTRL_DERECHO) and vale and time.monotonic() - t < 0.2:
+                vale = sola()
+                time.sleep(0.01)
+            if vale and baja(CTRL_DERECHO) and self.fase == "quieto":
+                self.cola.put(("oir", lambda: baja(CTRL_DERECHO)))
+            while baja(CTRL_DERECHO):
+                if not sola() and self.fase == "escuchando":
+                    self.cancelar.set()  # era un atajo (Ctrl+C), no una orden
+                time.sleep(0.02)
+
+    # ------------------------------------------------------ hilo de trabajo
+    def trabajar(self) -> None:
+        import tarea
+        import voz
+
+        self.motor, self.voz = tarea, voz
+        try:
+            tarea.cargar_clave()
+        except (OSError, ValueError, KeyError):
+            self.ui.poner("error", "No encuentro la clave de MiniMax en Pi Agent")
+            self.fase = "sin clave"
+        tarea.instalar()
+        import raton
+
+        raton.crear(self.ui)
+        A = tarea.Avisos
+        A.pensando = lambda: self.ui.poner("piensa", "Mirando la pantalla…", "Parar")
+        A.comprobando = lambda: self.ui.poner("piensa", "Comprobando que está hecho…", "Parar")
+        A.esperando = lambda s: self.ui.poner("piensa", f"MiniMax pide ir más despacio: sigo en {s} s", "Parar")
+        A.preguntar = self.ui.preguntar
+        threading.Thread(target=self.vigilar_tecla, daemon=True).start()
+        if self.fase == "quieto" and "--callado" not in sys.argv:
+            self.cola.put(("oir", None))  # al abrirse ya escucha
+        while True:
+            try:
+                que, dato = self.cola.get(timeout=9)
+            except queue.Empty:
+                if self.fase == "quieto" and self.ui.estado != "pregunta":
+                    self.ui.poner("reposo")  # sin texto: que no estorbe
+                continue
+            if que == "salir":
+                break
+            try:
+                if que == "oir" and self.fase == "quieto":
+                    self.oir(dato)
+                elif que == "orden" and self.fase == "quieto":
+                    self.hacer(dato, dictada=False)
+            except Exception:
+                import traceback
+
+                traceback.print_exc()
+                self.ui.poner("error", "Algo falló: mira los registros")
+            finally:
+                if self.fase != "sin clave":
+                    self.fase = "quieto"
+        self.ui.cerrar()
+
+    def oir(self, pulsada) -> None:
+        self.cancelar.clear()
+        self.basta.clear()
+        self.fase = "escuchando"
+        pregunta = self.pendiente[1] if self.pendiente else None
+        self.ui.poner("escucha", pregunta or "Te escucho…", "Cancelar")
+        try:
+            texto = self.voz.oir(self.cancelar, self.basta, pulsada, self.ui.nivel)
+        except self.voz.SinVoz as exc:
+            self.pendiente = None
+            self.ui.poner("reposo", f"{exc}. {AYUDA}" if "oído" in str(exc) else str(exc))
+            return
+        finally:
+            self.ui.nivel(0)
+        if texto is None:
+            self.pendiente = None
+            self.ui.poner("reposo", AYUDA)
+            return
+        self.fase = "mostrando"
+        self.ui.poner("piensa", f"«{texto}»", "Cancelar")
+        if self.cancelar.wait(2):
+            self.pendiente = None
+            self.ui.poner("reposo", f"Cancelado. {AYUDA}")
+            return
+        self.hacer(texto, dictada=True)
+
+    def hacer(self, orden: str, dictada: bool) -> None:
+        self.fase = "trabajando"
+        if self.pendiente:
+            antes, pregunta = self.pendiente
+            orden = f"{antes}\n(You asked: {pregunta}\nThe user answered: {orden})"
+            self.pendiente = None
+        self.ui.poner("piensa", "Mirando la pantalla…", "Parar")
+        try:
+            estado, texto = self.motor.hacer(orden, dictada)
+        finally:
+            self.ui.puntero_fuera()
+        if estado == "asked":
+            self.pendiente = (orden, texto)
+            self.cola.put(("oir", None))  # te pregunta y te escucha
+            return
+        self.ui.poner(*final(estado, texto))
+
+
+def main() -> None:
+    registros = AQUI / "registros"
+    registros.mkdir(exist_ok=True)
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateMutexW(None, False, "Local\\Hexfall")
+    if ctypes.get_last_error() == 183:
+        if otra := ventana.u.FindWindowW(ventana.CLASE, None):
+            ventana.u.PostMessageW(otra, ventana.INVOCAR, 0, 0)  # ya esta abierto: que escuche
+        return
+    if sys.stdout is None or "--registro" in sys.argv:
+        sys.stdout = sys.stderr = open(registros / "hexfall.log", "a", encoding="utf-8", buffering=1)
+    app = Hexfall()
+
+    def arrancar():
+        app.ui.lista.wait(20)
+        with contextlib.suppress(SystemExit):
+            app.trabajar()
+
+    threading.Thread(target=arrancar, daemon=True).start()
+    app.ui.bucle()
+
+
+if __name__ == "__main__":
+    main()

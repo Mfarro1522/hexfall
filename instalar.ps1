@@ -26,4 +26,5 @@ if (Test-Path "$env:APPDATA\hex\bin\hex.com") { 'Hex: ya estaba.' } else {
     Start-Process $exe -Wait
     'Hex: instalado. La primera vez descarga su modelo de voz (739 MB).'
 }
-'Pon tu clave de MiniMax en Pi Agent y abre Freefall.cmd.'
+& "$aqui\acceso.ps1"
+'Pon tu clave de MiniMax en Pi Agent y abre Hexfall desde Inicio.'

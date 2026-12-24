@@ -1,103 +1,164 @@
-"""La voz: Hex (anoma.ly/hex) escucha y transcribe en este PC; aqui solo se le
-dice cuando empezar y cuando parar, y se recoge el texto sin pegarlo en ningun sitio."""
+"""La voz, con Hex (anoma.ly/hex): graba y transcribe en este PC por su API local.
+Aqui se decide cuando empezar y se nota cuando has terminado de hablar."""
 
-import ctypes
+import json
 import os
 import subprocess
 import threading
 import time
 from pathlib import Path
 
-HEX = Path(os.environ["APPDATA"]) / "hex" / "bin" / "hex.com"
+import httpx
+
+DATOS = Path(os.environ["APPDATA"]) / "hex"
+HEX = DATOS / "bin" / "hex.com"
 SIN_VENTANA = 0x08000000
-MINIMO_S, MAXIMO_S = 0.2, 60.0  # menos: un toque sin querer; mas: tecla atascada
-HABLAR_S = 0.6  # si se suelta antes se descarta: con casi silencio, el modelo de voz inventa frases
-TECLAS = {"ctrl derecho": 0xA3, "bloq mayus": 0x14, "f8": 0x77, "f10": 0x79, "pausa": 0x13}
-_user32 = ctypes.WinDLL("user32")
 
 
 class SinVoz(Exception):
-    """Por que no hay texto, dicho para la persona."""
+    """Por que no hay orden, dicho para la persona."""
 
 
-def hex_(*orden: str, espera_s: float = 20) -> subprocess.CompletedProcess:
+def _hex(*orden: str, espera_s: float = 20) -> subprocess.CompletedProcess:
     return subprocess.run([str(HEX), *orden], capture_output=True, text=True, encoding="utf-8",
                           errors="replace", timeout=espera_s, creationflags=SIN_VENTANA)
 
 
-def preparar() -> str | None:
-    """Abre Hex si hace falta. Devuelve que falta, o None si puede escuchar."""
+def preparar() -> None:
+    """Abre Hex si hace falta y espera a que pueda escuchar."""
     if not HEX.is_file():
-        return "Hex no esta instalado."
+        raise SinVoz("Falta Hex: ejecuta instalar.ps1")
     try:
-        r = hex_("start", espera_s=40)
-        estado = hex_("status").stdout
+        _hex("start", espera_s=40)
+        for _ in range(40):
+            estado = _hex("status").stdout
+            if "not installed" in estado:
+                raise SinVoz("Hex aún está descargando su modelo de voz")
+            if "running: Enabled" in estado:
+                return
+            time.sleep(0.25)
     except (OSError, subprocess.TimeoutExpired):
-        return "Hex no responde."
-    if r.returncode:
-        return (r.stderr or r.stdout).strip() or "Hex no arranca."
-    lineas = {k: v.strip() for k, _, v in (l.partition("  ") for l in estado.splitlines())}
-    if "not installed" in lineas.get("Model", ""):
-        return "Hex aun esta descargando su modelo de voz."
-    oido = lineas.get("Listener", "")
-    return None if not oido.startswith("waiting") else f"Hex aun no escucha: abre su ventana y termina la configuracion ({oido})."
+        pass
+    raise SinVoz("Hex no está listo: abre su ventana y revisa el micrófono")
 
 
-def _pulsada(vk: int) -> bool:
-    return bool(_user32.GetAsyncKeyState(vk) & 0x8000)
+class Detector:
+    """Con el nivel de sonido, dice si estas hablando y cuando has terminado.
+
+    La voz sube y baja con cada silaba y el ruido no: el fondo es lo mas bajo que se oyo
+    hace poco, y voz es lo que lo supera con claridad. Se vuelve a mirar todo lo grabado
+    en cada paso, porque al empezar hablando aun no se sabe cual es el fondo."""
+
+    def __init__(self, silencio_s=1.3, sin_voz_s=7.0, maximo_s=60.0):
+        self.silencio_s, self.sin_voz_s, self.maximo_s = silencio_s, sin_voz_s, maximo_s
+        self.t: list[float] = []
+        self.db: list[float] = []
+        self.inicio = None
+        self.hay_voz = False
+
+    def umbral(self) -> float:
+        cerca = sorted(n for t, n in zip(self.t, self.db) if self.t[-1] - t <= 6)
+        fondo = cerca[len(cerca) // 10] if cerca else -60.0
+        return max(fondo + 10, -55.0)
+
+    def poner(self, t: float, db: float) -> str:
+        """sigue | fin | nada (nadie hablo)"""
+        if self.inicio is None:
+            self.inicio = t
+        self.t.append(t)
+        self.db.append(max(db, -90.0))
+        u, hablado, ultima = self.umbral(), 0.0, self.inicio
+        for a, b, n in zip(self.t, self.t[1:], self.db[1:]):
+            if n > u:
+                hablado += min(b - a, 0.2)
+                ultima = b
+        self.hay_voz = hablado >= 0.25
+        if self.hay_voz and t - ultima >= self.silencio_s:
+            return "fin"
+        if not self.hay_voz and t - self.inicio >= self.sin_voz_s:
+            return "nada"
+        return "fin" if t - self.inicio >= self.maximo_s else "sigue"
 
 
-def _otra(vk: int) -> bool:
-    """Otra tecla a la vez: es un atajo (Ctrl+C), no una orden de voz."""
-    propias = {vk, 0x11} if vk == 0xA3 else {vk}
-    return any(_pulsada(k) for k in range(0x08, 0xDF) if k not in propias)
+class Grabacion:
+    """Una grabacion de Hex que es solo nuestra: devuelve el texto y no lo pega."""
+
+    def __init__(self):
+        d = json.loads((DATOS / "local-api.json").read_text(encoding="utf-8"))
+        self.http = httpx.Client(base_url=f"http://127.0.0.1:{d['port']}", trust_env=False, timeout=10,
+                                 headers={"authorization": f"Bearer {d['token']}"})
+        r = self.http.post("/dictations", json={"source": "hexfall"})
+        if r.status_code != 201:
+            self.http.close()
+            raise SinVoz("Hex está ocupado con otro dictado" if r.status_code == 409 else "Hex no puede grabar ahora")
+        self.id, self.cab = r.json()["id"], {"x-hex-dictation-token": r.json()["ownerToken"]}
+        self._viva = threading.Event()
+        threading.Thread(target=self._latido, daemon=True).start()
+
+    def _latido(self):
+        while not self._viva.wait(3):
+            try:
+                self.http.post(f"/dictations/{self.id}/heartbeat", headers=self.cab)
+            except (httpx.HTTPError, RuntimeError):
+                return
+
+    def niveles(self):
+        with self.http.stream("GET", f"/dictations/{self.id}/levels", headers=self.cab) as r:
+            for linea in r.iter_lines():
+                if linea.startswith("data:"):
+                    yield float(json.loads(linea[5:])["rmsDb"])
+
+    def cerrar(self, transcribir: bool) -> str:
+        self._viva.set()
+        try:
+            r = self.http.post(f"/dictations/{self.id}/{'finish' if transcribir else 'cancel'}", headers=self.cab, timeout=60)
+            if not transcribir:
+                return ""
+            if r.status_code != 200:
+                raise SinVoz("Se perdió el micrófono" if "microphone" in r.text else "Hex no pudo transcribir")
+            return " ".join(r.json()["transcript"].split())
+        finally:
+            self.http.close()
 
 
-def escuchar(vk: int) -> str | None:
-    """Con la tecla ya pulsada: graba hasta soltarla y devuelve el texto. None si se cancelo."""
-    inicio = time.monotonic()
-    r = hex_("dictation", "start")
-    if r.returncode:
-        raise SinVoz((r.stderr or r.stdout).strip() or "Hex no pudo empezar a grabar.")
-    while _pulsada(vk) and time.monotonic() - inicio < MAXIMO_S:
-        if _otra(vk):
-            hex_("dictation", "cancel")
-            return None
-        time.sleep(0.02)
-    if time.monotonic() - inicio < HABLAR_S:
-        hex_("dictation", "cancel")
+def oir(cancelar: threading.Event, basta: threading.Event, sigue_pulsada=None, al_nivel=lambda v: None) -> str | None:
+    """Escucha una orden. Termina solo cuando callas, con `basta` o, si hay
+    `sigue_pulsada`, al soltar la tecla. None si se cancelo."""
+    try:
+        g = Grabacion()
+    except (OSError, ValueError, KeyError, httpx.HTTPError):
+        preparar()
+        try:
+            g = Grabacion()
+        except (OSError, ValueError, KeyError, httpx.HTTPError):
+            raise SinVoz("Hex no responde") from None
+    det, final = Detector(), "nada"
+    try:
+        for db in g.niveles():
+            estado = det.poner(time.monotonic(), db)
+            al_nivel(max(0.0, min(1.0, (db - det.umbral() + 6) / 26)))
+            if cancelar.is_set():
+                final = "cancelado"
+                break
+            if basta.is_set():
+                final = "fin" if det.hay_voz else "nada"
+                break
+            if sigue_pulsada is not None:
+                if sigue_pulsada() and time.monotonic() - det.inicio < det.maximo_s:
+                    continue
+                final = "fin" if det.hay_voz else "nada"
+                break
+            if estado != "sigue":
+                final = estado
+                break
+        else:
+            raise SinVoz("Se cortó la grabación")
+    except httpx.HTTPError:
+        raise SinVoz("Se cortó la conexión con Hex") from None
+    finally:
+        texto = g.cerrar(final == "fin")
+    if final == "cancelado":
         return None
-    r = hex_("dictation", "stop", "--print", espera_s=60)
-    if r.returncode == 4:
-        raise SinVoz("No te he oido. Mantén la tecla mientras hablas.")
-    if r.returncode:
-        raise SinVoz((r.stderr or r.stdout).strip() or "Hex no pudo transcribir.")
-    return " ".join(r.stdout.split()) or None
-
-
-def vigilar(vk: int, ocupado: threading.Event, al_terminar) -> threading.Thread:
-    """Espera la tecla en segundo plano. `al_terminar(texto, error)` por cada orden."""
-
-    def bucle():
-        while True:
-            time.sleep(0.02)
-            if not _pulsada(vk):
-                continue
-            t, solo = time.monotonic(), True
-            while _pulsada(vk) and solo and time.monotonic() - t < MINIMO_S:
-                solo = not _otra(vk)
-                time.sleep(0.01)
-            if _pulsada(vk) and solo and not ocupado.is_set():
-                try:
-                    if texto := escuchar(vk):
-                        al_terminar(texto, None)
-                except SinVoz as exc:
-                    al_terminar(None, str(exc))
-                except (OSError, subprocess.TimeoutExpired):
-                    al_terminar(None, "Hex no responde.")
-            while _pulsada(vk):
-                time.sleep(0.02)
-
-    h = threading.Thread(target=bucle, name="voz", daemon=True)
-    h.start()
-    return h
+    if not texto:
+        raise SinVoz("No te he oído")
+    return texto
