@@ -101,6 +101,16 @@ ve("y no te pregunta nada", not preguntas, preguntas)
 ve("se lo explica al modelo", any("refused: the window in front is Claude" in m for m in dicho), dicho[-1][:400])
 ve("despues de abrir la pagina si escribe, en Chrome", (CHROME, "bad") in enviado, enviado)
 ve("y termina", r[0] in ("done", "unverified"), r)
+def teclas(h):
+    return [k for q, k in enviado if q == h]
+
+
+corre(['open "Chrome"\npress ctrl+l\ntype "bad"\npress return', 'done "x"'])
+ve("la busqueda de las 17:45 va en una pestaña nueva", teclas(CHROME)[:2] == ["control", "t"] and "bad" in teclas(CHROME), enviado)
+corre(["click 600 500 left", 'press ctrl+l\ntype "bad"', 'done "x"'], CHROME)
+ve("en tu Chrome, la barra de direcciones es la de una pestaña nueva", teclas(CHROME)[:2] == ["control", "t"], enviado)
+corre(['open "https://a.com/b"\npress ctrl+l\ntype "bad"', 'done "x"'])
+ve("en una pestaña suya no abre otra", "t" not in teclas(CHROME) and "bad" in teclas(CHROME), enviado)
 corre(["press alt+tab", 'done "x"'])
 ve("Alt+Tab no se usa", not enviado and any("alt+tab only flips" in m for m in dicho), enviado)
 corre(["click 600 500 left", 'type "gracias"', 'done "x"'])

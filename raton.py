@@ -29,6 +29,10 @@ def crear(ui):
                 problema = await asyncio.to_thread(abrir.abrir, a["text"])
                 if not problema:
                     Cerebro.actual.elegir(foco.user32.GetForegroundWindow())
+                    if "://" in a["text"]:
+                        self._pestana_propia = True
+                    elif foco.programa_delante() in abrir.WEB:
+                        await self._pestana_nueva()  # abrir "Chrome" es para usarlo: en su pestaña, no en la tuya
                 res = brazo.ExecResult(cmd)
                 res.posted_t, res.injected = self.clock.now(), True
                 if problema:  # no es motivo para rendirse: que el modelo lo sepa y busque otra forma
@@ -36,6 +40,14 @@ def crear(ui):
                 return res
             if v not in brazo.INPUT_VERBS or not self.live:
                 return await super().execute(cmd, frame)
+            if v == "press" and foco.programa_delante() in abrir.WEB:
+                teclas = set(a["keys"])
+                if teclas == {"control", "l"} and not self._pestana_propia:
+                    await self._pestana_nueva()  # la barra de direcciones de tu pestaña no se toca
+                elif teclas == {"control", "t"}:
+                    self._pestana_propia = True
+                elif "control" in teclas and teclas & {"tab", "pageup", "pagedown", *"123456789"}:
+                    self._pestana_propia = False  # ha pasado a otra, que puede ser tuya
             ui.poner("trabaja", que_hago(v), "Parar")
             if frame is None or v not in ("click", "double", "move", "scroll", "drag"):
                 return await super().execute(cmd, frame)
@@ -46,6 +58,8 @@ def crear(ui):
                 return await super().execute(cmd, frame)  # el original dice que esta parado
             if v in ("click", "double", "drag") and (h := foco.dentro_de(x, y)):
                 Cerebro.actual.elegir(h)
+            elif v in ("click", "double") and foco.programa_delante() in abrir.WEB:
+                self._pestana_propia = False  # ha pulsado arriba, donde estan las pestañas
             simple = v == "click" and a.get("button", "left") == "left" and a.get("count", 1) == 1
             repetido = self._sin_raton and abs(self._sin_raton[0] - x) < 15 and abs(self._sin_raton[1] - y) < 15
             self._sin_raton = None
@@ -70,6 +84,15 @@ def crear(ui):
                 if v != "move" and not self.held.button:  # señalar algo abre menus: ahi se queda
                     self.devolver()
             return res
+
+        _pestana_propia = False  # la pestaña activa la ha abierto el agente
+
+        async def _pestana_nueva(self):
+            for tipo, tecla in (("key_down", "control"), ("key_down", "t"), ("key_up", "t"), ("key_up", "control")):
+                self.backend.post(OSEvent(tipo, key=tecla))
+            self._pestana_propia = True
+            print("  pestaña nueva, para no tocar la tuya", flush=True)
+            await asyncio.sleep(0.5)
 
         def devolver(self):
             if self._vuelta is not None:

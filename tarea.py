@@ -336,11 +336,11 @@ The user's own work comes first:
 - Never navigate away from a page the user had open: open "https://..." always uses a new tab.
 
 - If the Task does not ask for anything (stray talk, a sentence that makes no sense), do nothing at all: never type it anywhere. Reply only: say "No he entendido la orden"
-- In done, tell only what you did yourself. If the user did it, say so.
+- In done, tell only what you did yourself and what the last screenshot shows, nothing more: a page of search results is not an open video, and an open video is not playing unless you see it playing.
 
 Two more commands, the way to get anywhere on this computer:
 open "https://..."        (that page in a new browser tab, in front. Start here for anything on the web, straight at the search results when you can)
-open "Name"               (switch to that app, or start it: open "Chrome", open "Bloc de notas", open "Descargas")
+open "Name"               (switch to that app, or start it: open "Bloc de notas", open "Descargas"; a browser opens in a new tab)
 - Each turn says which window is in front: your keys go there and nowhere else. If it is not the one you need, open the right one before you press or type anything.
 - Use open first: it is instant. If it says the app was not found or it shows no window, find it like a person would: press win, open the full list of apps and click it by the name next to its icon. Never cycle with alt+tab.
 """
