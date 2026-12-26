@@ -6,7 +6,7 @@ import sys, os, json, tempfile, importlib.util
 from pathlib import Path
 d = Path(tempfile.mkdtemp()); os.environ["FREEFALL_DATA_DIR"] = str(d); os.environ["FREEFALL_RUNS_DIR"] = str(d)
 spec = importlib.util.spec_from_file_location("tarea", sys.argv[1]); L = importlib.util.module_from_spec(spec); spec.loader.exec_module(L)
-sys.stdout.reconfigure(encoding="utf-8"); os.environ[L.CLAVE] = 'x' * 24
+sys.stdout.reconfigure(encoding="utf-8")
 t = L._TaskStore(d / "tasks.sqlite"); t.add("TAREA VIEJA"); t.close()
 def contexto():
     j = max(d.glob("*.jsonl"), key=lambda p: p.stat().st_mtime); return next(e["context"] for e in map(json.loads, j.open(encoding="utf-8")) if e["type"] == "turn")

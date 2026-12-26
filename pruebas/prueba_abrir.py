@@ -1,5 +1,6 @@
 """Encontrar la app por su nombre y con que se abre cada cosa. No abre nada."""
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -38,4 +39,23 @@ abrir.u.GetForegroundWindow = lambda: 1
 abrir.sonido.sonando = lambda: ["Chrome"]
 ve("dice que app suena", abrir.situacion().endswith("Sound playing right now: Chrome."))
 ve("dice que hay delante", abrir.situacion().startswith('Window in front, where your keys go: Claude ("Claude")') and "Chrome, Bloc de notas" in abrir.situacion(), abrir.situacion())
+abrir.ventanas = lambda: [(1, "claude.exe", "Claude"), (2, "msedge.exe", "YouTube")]
+for pide, orden, espera in [("Chrome", "busca thriller en youtube", "Edge"), ("Google Chrome", "abre el navegador y busca bad", "Edge"), ("el navegador", "abre el navegador", "Edge"),
+                            ("Chrome", "abre chrome y busca bad", "Chrome"), ("Bloc de notas", "copialo en el bloc de notas", "Bloc de notas")]:
+    ve(f"{pide!r} en «{orden}» ->", (r := abrir.cual(pide, orden)) == espera, r)
+abiertas, traidas = [(1, "claude.exe", "Claude")], []
+abrir.ventanas = lambda: list(abiertas)
+abrir._traer = lambda h: not traidas.append(h)
+abrir.os.startfile = lambda que: abiertas.append((9, "chrome.exe", "Nueva pestaña"))
+espera_pagina, abrir.esperar_pagina = abrir.esperar_pagina, lambda *a: None
+ve("con el navegador cerrado, lo abre y lo trae delante", abrir.abrir("https://youtube.com/a") == "" and traidas == [9], traidas)
+abrir.esperar_pagina = espera_pagina
+va = iter([1.0, 1.0, 0.87, 0.74, 0.71, 0.71])
+abrir._liso = lambda h: next(va)
+abrir.esperar_pagina(1)
+ve("espera a que la pagina se pinte y se quede quieta", next(va, "agotada") == "agotada")
+abrir._liso = lambda h: 1.0
+desde = time.monotonic()
+abrir.esperar_pagina(1, 0.6)
+ve("pero no para siempre", 0.5 < time.monotonic() - desde < 1.5)
 sys.exit(mal)

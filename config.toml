@@ -1,12 +1,12 @@
 # Ajustes de Hexfall. Formato original del proyecto (src/freefall/config.py).
-# La clave NO esta aqui: se lee de Pi Agent al arrancar.
+# Las claves NO estan aqui: son las de Pi Agent.
 
-# Modelo que mira la pantalla y decide. Cambia solo lo que va tras "anthropic:"
-# (es el formato de la API de MiniMax, no la empresa Anthropic).
-# Con vision en tu cuenta: MiniMax-M3.1-Flash, MiniMax-M4, MiniMax-M3, DeepSeek-Flash
-provider = "anthropic:MiniMax-M3.1-Flash"
+# Modelo que mira la pantalla y decide, con el nombre que usa pi (los tuyos: pi --list-models).
+# Tiene que ver imagenes. Probados: minimax/DeepSeek-Flash (va en el plan de MiniMax),
+# openai/gpt-6-luna, zai/glm-5.3-flash
+provider = "pi:minimax/DeepSeek-Flash"
 
-decider = "local"        # tarea.py le anade la verificacion final con MiniMax
+decider = "local"        # tarea.py le anade la verificacion final con el modelo
 stt = "off"
 stt_language = "es"
 
@@ -17,9 +17,3 @@ max_seconds = 900.0
 max_tokens = 2000
 confirmations = true     # pregunta solo antes de enviar, borrar, pagar o escribir claves
 
-
-[base_urls]
-anthropic = "https://api.minimax.io/anthropic/v1"
-
-[keys]
-anthropic = "FREEFALL_MINIMAX_KEY"   # nombre de la variable en memoria, no la clave

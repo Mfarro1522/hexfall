@@ -5,7 +5,9 @@ Ninguna sale en las capturas que ve el modelo."""
 import contextlib
 import ctypes
 import json
+import math
 import os
+import sys
 import threading
 import time
 from ctypes import POINTER, byref, c_int, c_size_t, c_ssize_t, c_void_p, wintypes
@@ -13,18 +15,22 @@ from pathlib import Path
 
 import abrir
 import dibujo
+import foco
 
 AQUI = Path(__file__).resolve().parent
+APP_ID = "Hexfall.App"
+ICONO_APP = AQUI / "iconos" / "hexfall.ico"
 POSICION = AQUI / "registros" / "posicion.json"
 MARCA_AGENTE = 0x05C7D1FE  # _win32.OUR_TAG: los clics del agente llevan esta marca
 AVISO, INVOCAR = 0x8001, 0x8002
 MAXIMO = 4000  # letras que caben en una orden escrita
 CLASE = os.environ.get("HEXFALL_NOMBRE", "Hexfall")  # otro nombre: una copia de pruebas que no se cruza con la tuya
-ESCRIBIBLE = ("escucha", "reposo", "listo", "error")  # en los demas esta ocupado: tus teclas serian del agente
+ESCRIBIBLE = ("prepara", "escucha", "reposo", "listo", "error")
 TOPMOST, CAPAS, NO_ACTIVA, EN_BARRA, HERRAMIENTA, TRASPASA = 0x8, 0x80000, 0x08000000, 0x40000, 0x80, 0x20
 
 u = ctypes.WinDLL("user32", use_last_error=True)
 g = ctypes.WinDLL("gdi32", use_last_error=True)
+shell = ctypes.WinDLL("shell32")
 PROC = ctypes.WINFUNCTYPE(c_ssize_t, wintypes.HWND, wintypes.UINT, c_size_t, c_ssize_t)
 
 
@@ -34,8 +40,26 @@ class WNDCLASS(ctypes.Structure):
                 ("menu", wintypes.LPCWSTR), ("nombre", wintypes.LPCWSTR)]
 
 
+class PROPERTYKEY(ctypes.Structure):
+    _fields_ = [("formato", foco.GUID), ("id", wintypes.DWORD)]
+
+
+class PROPVARIANT(ctypes.Structure):
+    # Solo usamos VT_EMPTY y VT_LPWSTR.
+    _fields_ = [("tipo", wintypes.WORD), ("reservado", wintypes.WORD * 3),
+                ("texto", wintypes.LPWSTR), ("extra", c_void_p)]
+
+
 class BLEND(ctypes.Structure):
     _fields_ = [("op", ctypes.c_ubyte), ("flags", ctypes.c_ubyte), ("alfa", ctypes.c_ubyte), ("fmt", ctypes.c_ubyte)]
+
+
+class MONITOR(ctypes.Structure):
+    _fields_ = [("tam", wintypes.DWORD), ("pantalla", wintypes.RECT), ("zona", wintypes.RECT), ("flags", wintypes.DWORD)]
+
+
+class RASTREO(ctypes.Structure):
+    _fields_ = [("tam", wintypes.DWORD), ("flags", wintypes.DWORD), ("h", wintypes.HWND), ("ms", wintypes.DWORD)]
 
 
 class BMIH(ctypes.Structure):
@@ -49,6 +73,7 @@ def _firma(f, res, *args):
 
 
 H = wintypes.HWND
+_firma(shell.SHGetPropertyStoreForWindow, ctypes.HRESULT, H, POINTER(foco.GUID), POINTER(c_void_p))
 _firma(u.CreateWindowExW, H, wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD, c_int, c_int, c_int, c_int, H,
        wintypes.HMENU, wintypes.HINSTANCE, c_void_p)
 _firma(u.DefWindowProcW, c_ssize_t, H, wintypes.UINT, c_size_t, c_ssize_t)
@@ -67,6 +92,13 @@ _firma(u.GetMessageExtraInfo, c_ssize_t)
 _firma(u.GetForegroundWindow, H)
 _firma(u.SetForegroundWindow, wintypes.BOOL, H)
 _firma(u.FindWindowW, H, wintypes.LPCWSTR, wintypes.LPCWSTR)
+_firma(u.GetWindowThreadProcessId, wintypes.DWORD, H, POINTER(wintypes.DWORD))
+_firma(u.ShowWindowAsync, wintypes.BOOL, H, c_int)
+_firma(u.IsWindowVisible, wintypes.BOOL, H)
+_firma(u.TrackMouseEvent, wintypes.BOOL, POINTER(RASTREO))
+_firma(u.MonitorFromPoint, H, wintypes.POINT, wintypes.DWORD)
+_firma(u.GetMonitorInfoW, wintypes.BOOL, H, POINTER(MONITOR))
+_firma(u.InvalidateRect, wintypes.BOOL, H, POINTER(wintypes.RECT), wintypes.BOOL)
 _firma(u.CreatePopupMenu, wintypes.HMENU)
 _firma(u.AppendMenuW, wintypes.BOOL, wintypes.HMENU, wintypes.UINT, c_size_t, wintypes.LPCWSTR)
 _firma(u.TrackPopupMenu, c_int, wintypes.HMENU, wintypes.UINT, c_int, c_int, c_int, H, c_void_p)
@@ -90,6 +122,31 @@ _firma(g.CreateDIBSection, wintypes.HBITMAP, wintypes.HDC, POINTER(BMIH), wintyp
 _firma(g.SelectObject, wintypes.HGDIOBJ, wintypes.HDC, wintypes.HGDIOBJ)
 _firma(g.DeleteObject, wintypes.BOOL, wintypes.HGDIOBJ)
 _firma(g.DeleteDC, wintypes.BOOL, wintypes.HDC)
+
+
+def _identidad_barra(h, quitar=False):
+    """Da al grupo y a los futuros anclajes de Windows la identidad del acceso de Inicio."""
+    formato = foco.GUID("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}")
+    iid = foco.GUID("{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}")  # IPropertyStore
+    ejecutable = Path(sys.executable).with_name("pythonw.exe")
+    orden = f'"{ejecutable}" -I -B "{AQUI / "hexfall.py"}"'
+    # RelaunchCommand, RelaunchIconResource, RelaunchDisplayNameResource y, al final, ID.
+    valores = ((2, orden), (3, f"{ICONO_APP},0"), (4, "Hexfall"), (5, APP_ID))
+    props = c_void_p()
+    iniciado = foco.ole32.CoInitializeEx(None, 2) >= 0
+    try:
+        shell.SHGetPropertyStoreForWindow(h, byref(iid), byref(props))
+        poner = foco._metodo(props, 6, POINTER(PROPERTYKEY), POINTER(PROPVARIANT))
+        for clave, texto in valores:
+            valor = PROPVARIANT() if quitar else PROPVARIANT(tipo=31, texto=texto)
+            poner(props, byref(PROPERTYKEY(formato, clave)), byref(valor))
+    except OSError as exc:
+        # Siguen disponibles los iconos de la clase y WM_SETICON.
+        print(f"Barra de tareas de Hexfall: {exc}", flush=True)
+    finally:
+        foco._soltar(props)
+        if iniciado:
+            foco.ole32.CoUninitialize()
 
 
 def pintar(h, im, x: int, y: int) -> None:
@@ -126,6 +183,18 @@ def _oscuro() -> bool:
         return False
 
 
+def _ocultar_indicador_hex(pid):
+    """Solo el indicador duplicado del dictado que abrió Hexfall. No cambia ajustes de Hex."""
+    if not pid:
+        return
+    h = u.FindWindowW(None, "hex-hud")
+    if h and u.IsWindowVisible(h):
+        propietario = wintypes.DWORD()
+        u.GetWindowThreadProcessId(h, byref(propietario))
+        if propietario.value == pid and u.GetWindowLongPtrW(h, -20) & NO_ACTIVA:
+            u.ShowWindowAsync(h, 0)
+
+
 class Interfaz:
     """`al_tocar(accion)`: "hex", "barra", "salir", "registros", el texto de un boton o, al escribir,
     "escribiendo" y despues "orden:..." o "sin orden"."""
@@ -142,9 +211,12 @@ class Interfaz:
         self._zonas, self._zona_hex, self._zona_texto = (), (0, 0, 0, 0), (0, 0, 0, 0)
         self._cuadro = self._tic = 0
         self._nivel = self._pulso = 0.0
-        self._sucio, self._pintado = True, None
+        self._pintado = self._sobre = None
+        self._enviar = False
+        self._vence = None
+        self.pid_hex = None
         self._nombres = ()  # los botones que hay pintados
-        self._agarre = None  # arrastre: (raton, ventana, movido)
+        self._agarre = None  # arrastre: (ratón, ventana, movido, control pulsado)
         self._visto = None
         self._antes = None  # la ventana que usabas antes de tocar la barra
         self._menu = False
@@ -158,7 +230,6 @@ class Interfaz:
     # ---------------------------------------------- desde cualquier hilo
     def poner(self, estado: str, texto: str = "", *botones: str) -> None:
         self.estado, self.texto, self.botones = estado, texto, botones
-        self._sucio = True
         self.repintar()
 
     def repintar(self) -> None:
@@ -193,11 +264,12 @@ class Interfaz:
         """Si o No en el flotante. Sin respuesta es No."""
         antes = self.estado, self.texto, *self.botones
         self._si, self._respuesta = False, threading.Event()
+        self._vence = time.monotonic() + espera_s
         self.poner("pregunta", texto, "Sí", "No")
         try:
             return self._respuesta.wait(espera_s) and self._si
         finally:
-            self._respuesta = None
+            self._respuesta = self._vence = None
             self.poner(*antes)
 
     @contextlib.contextmanager
@@ -223,19 +295,20 @@ class Interfaz:
     # -------------------------------------------------- hilo de ventanas
     def bucle(self) -> None:
         u.SetProcessDpiAwarenessContext(c_void_p(-4))
-        ctypes.WinDLL("shell32").SetCurrentProcessExplicitAppUserModelID(ctypes.c_wchar_p("Hexfall.App"))
-        wc = WNDCLASS(proc=self._proc, cursor=u.LoadCursorW(None, 32512), nombre=CLASE)
+        shell.SetCurrentProcessExplicitAppUserModelID(ctypes.c_wchar_p(APP_ID))
+        dpi = u.GetDpiForSystem()
+        medidas = (u.GetSystemMetricsForDpi(49, dpi), u.GetSystemMetricsForDpi(11, dpi))
+        self.iconos = {e: [u.LoadImageW(None, str(AQUI / "iconos" / f"{e}.ico"), 1, t, t, 0x10) for t in medidas]
+                       for e in set(dibujo.ICONOS.values())}
+        wc = WNDCLASS(proc=self._proc, icon=self.iconos["hexfall"][1], cursor=u.LoadCursorW(None, 32512), nombre=CLASE)
         u.RegisterClassW(byref(wc))
         wc.nombre = CLASE + "Puntero"  # con otro nombre: quien busque a Hexfall encuentra el flotante
         u.RegisterClassW(byref(wc))
-        self.oscuro = _oscuro()
-        papel, tinta, *_ = dibujo.colores(self.oscuro)
-        self._papel, self._tinta, self._brocha = _bgr(papel), _bgr(tinta), g.CreateSolidBrush(_bgr(papel))
-        wc.nombre, wc.fondo = CLASE + "Campo", self._brocha
+        self._tema()
+        wc.nombre = CLASE + "Campo"
         u.RegisterClassW(byref(wc))
-        self.iconos = {e: [u.LoadImageW(None, str(AQUI / "iconos" / f"{e}.ico"), 1, t, t, 0x10) for t in (16, 32)]
-                       for e in dibujo.ESTADOS}
         self.h = u.CreateWindowExW(TOPMOST | CAPAS | NO_ACTIVA | EN_BARRA, CLASE, "Hexfall", 0x80000000, 0, 0, 10, 10, None, None, None, None)
+        _identidad_barra(self.h)
         self.hp = u.CreateWindowExW(TOPMOST | CAPAS | NO_ACTIVA | HERRAMIENTA | TRASPASA, CLASE + "Puntero", "", 0x80000000, 0, 0, 10, 10, None, None, None, None)
         if not os.environ.get("HEXFALL_VISIBLE"):
             for h in (self.h, self.hp):
@@ -252,40 +325,74 @@ class Interfaz:
             u.TranslateMessage(byref(m))
             u.DispatchMessageW(byref(m))
 
+    def _tema(self):
+        self.oscuro = _oscuro()
+        animar = wintypes.BOOL(True)
+        u.SystemParametersInfoW(0x1042, 0, byref(animar), 0)  # SPI_GETCLIENTAREAANIMATION
+        self._animar = bool(animar.value)
+        papel, tinta, *_ = dibujo.colores(self.oscuro)
+        if getattr(self, "_brocha", None):
+            g.DeleteObject(self._brocha)
+        self._papel, self._tinta, self._brocha = _bgr(papel), _bgr(tinta), g.CreateSolidBrush(_bgr(papel))
+        self._pintado = None
+        if self.he:
+            u.InvalidateRect(self.he, None, True)
+
     def _colocar(self) -> None:
         self.esc = max(1.0, u.GetDpiForSystem() / 96)
         zona = wintypes.RECT()
         u.SystemParametersInfoW(0x30, 0, byref(zona), 0)  # sin la barra de tareas
-        w, h = round(dibujo.ANCHO * self.esc), round(dibujo.ALTO * self.esc)
-        self.x, self.y = (zona.left + zona.right - w) // 2, zona.top + round(10 * self.esc)
+        w = round(dibujo.ANCHO * self.esc)
+        self.x, self.y = (zona.left + zona.right - w) // 2, zona.top + round(4 * self.esc)
         with contextlib.suppress(OSError, ValueError, KeyError, TypeError):
             p = json.loads(POSICION.read_text(encoding="utf-8"))
-            self.x = min(max(int(p["x"]), zona.left - w // 3), zona.right - 2 * w // 3)
-            self.y = min(max(int(p["y"]), zona.top), zona.bottom - h // 2)
+            self.x, self.y = int(p["x"]), int(p["y"])
+
+    def _encajar(self, im):
+        """Deja todos los controles al alcance, también al crecer una pregunta junto a un borde."""
+        centro = wintypes.POINT(self.x + im.width//2, self.y + im.height//2)
+        info = MONITOR(ctypes.sizeof(MONITOR))
+        if u.GetMonitorInfoW(u.MonitorFromPoint(centro, 2), byref(info)):
+            z = info.zona
+            self.x = max(z.left, min(self.x, z.right - im.width))
+            self.y = max(z.top, min(self.y, z.bottom - im.height))
 
     def _repintar(self) -> None:
         campo = self.hc is not None
-        botones = ("Enviar", "×") if campo else self.botones
+        estado, texto, botones = self.estado, self.texto, self.botones
+        if campo:
+            estado, botones = "escribe", ("Enviar", "×")
+        if texto or campo:
+            botones += (dibujo.MENU,)
         # Debajo, lo que te pregunto mientras le contestas; si no, la cuota. Trabajando, nada que distraiga.
         debajo = (self.duda, None) if campo and self.duda else self.cuota and self.cuota[::-1]
-        if self.estado not in ESCRIBIBLE:
+        if not campo and estado not in ESCRIBIBLE:
             debajo = None
-        clave = (self.estado, self.texto, botones, self._cuadro, round(self._pulso), self.x, self.y, campo, debajo)
+        vence = self._vence
+        segundos = max(0, math.ceil(vence - time.monotonic())) if estado == "pregunta" and vence else None
+        pulsado = bool(self._agarre and not self._agarre[2] and self._sobre == self._agarre[3])
+        clave = (estado, texto, botones, self._cuadro, round(self._pulso), self.x, self.y, debajo,
+                 self._sobre, pulsado, self._enviar, segundos)
         if clave == self._pintado:
             return
-        nuevo_estado = self._pintado is None or self._pintado[0] != self.estado
+        nuevo_estado = self._pintado is None or self._pintado[0] != estado
         self._pintado = clave
         im, self._zona_hex, self._zonas, self._zona_texto = dibujo.flotante(
-            self.estado, self.texto, botones, self.esc, self.oscuro, self._cuadro, round(self._pulso), campo, debajo)
+            estado, texto, botones, self.esc, self.oscuro, self._cuadro, round(self._pulso), campo, debajo,
+            self._sobre, pulsado, self._enviar, segundos)
         self._nombres = botones
+        if not self._agarre or not self._agarre[2]:
+            self._encajar(im)
         pintar(self.h, im, self.x, self.y)
+        if nuevo_estado and estado == "escucha":
+            _ocultar_indicador_hex(self.pid_hex)
         if campo:
             self._colocar_campo()
         if nuevo_estado:
-            chico, grande = self.iconos[self.estado]
+            chico, grande = self.iconos[dibujo.ICONOS[estado]]
             u.SendMessageW(self.h, 0x80, 0, chico or 0)
             u.SendMessageW(self.h, 0x80, 1, grande or 0)
-            u.SetWindowTextW(self.h, f"Hexfall · {dibujo.ESTADOS[self.estado][2]}")
+            u.SetWindowTextW(self.h, f"Hexfall · {dibujo.ESTADOS[estado][2]}")
             for h in (self.h, self.hp, self.hc):
                 if h:
                     u.SetWindowPos(h, H(-1), 0, 0, 0, 0, 0x13)
@@ -298,8 +405,11 @@ class Interfaz:
             if frente not in (self.h, self.hp, self.hc) and not abrir.es_panel(frente):
                 self._antes = frente  # solo apps: volver a la barra o a un panel dejaria las teclas en el aire
         if self._tic % 3 == 0:
-            self._pulso += (self._nivel * 10 - self._pulso) * 0.45 if self.estado == "escucha" else -self._pulso
-            if self.estado in ("piensa", "trabaja") and self._tic % 6 == 0:
+            escucha = self.estado == "escucha" and not self.hc
+            if escucha:
+                _ocultar_indicador_hex(self.pid_hex)
+            self._pulso += (self._nivel * 10 - self._pulso) * 0.45 if escucha and self._animar else -self._pulso
+            if self._animar and not self.hc and (self.estado in dibujo.ANIMADOS or self._pulso > 0.5):
                 self._cuadro = (self._cuadro + 1) % dibujo.CUADROS
             self._repintar()
         self._mover_puntero()
@@ -324,13 +434,21 @@ class Interfaz:
     def _donde(self, x: int, y: int) -> str | None:
         for (a, b, c, d), nombre in (*zip(self._zonas, self._nombres), (self._zona_hex, "hex"), (self._zona_texto, "campo")):
             if a <= x < c and b <= y < d:
-                return nombre if nombre != "campo" or self.estado in ESCRIBIBLE else None
+                if nombre in ("hex", "campo") and self.estado not in ESCRIBIBLE:
+                    return None
+                if nombre == "Enviar" and not self._enviar:
+                    return None
+                if nombre == "hex" and self.hc:
+                    return None  # evita que un clic accidental descarte el borrador
+                return nombre
         return None
 
     def _accion(self, que: str) -> None:
         if self._respuesta is not None and que in ("Sí", "No"):
             self._si = que == "Sí"
             self._respuesta.set()
+        elif que == dibujo.MENU:
+            self._abrir_menu()
         elif que == "campo":
             self._escribir()
         elif self.hc and que in ("Enviar", "×"):
@@ -340,12 +458,14 @@ class Interfaz:
 
     def _abrir_menu(self) -> None:
         m = u.CreatePopupMenu()
-        for i, t in ((1, "Escuchar"), (4, "Escribir una orden…"), (2, "Ver registros"), (0, None), (3, "Salir de Hexfall")):
-            gris = i == 4 and self.estado not in ESCRIBIBLE
+        micro = "Terminar de hablar" if self.estado == "escucha" else "Escuchar"
+        for i, t in ((1, micro), (4, "Escribir una orden…"), (0, None), (2, "Ver registros"), (3, "Salir de Hexfall")):
+            gris = (i in (1, 4) and self.estado not in ESCRIBIBLE) or (i == 1 and (self.hc or self.estado == "prepara"))
             u.AppendMenuW(m, (1 if gris else 0) if t else 0x800, i, t)
         p = wintypes.POINT()
         u.GetCursorPos(byref(p))
-        antes, self._menu = self._antes, True
+        antes, self._menu = self.hc or self._antes, True
+        r = 0
         try:
             u.SetForegroundWindow(self.h)
             r = u.TrackPopupMenu(m, 0x100, p.x, p.y, 0, self.h, None)
@@ -360,7 +480,7 @@ class Interfaz:
             self.al_tocar({1: "hex", 2: "registros", 3: "salir"}[r])
 
     def _escribir(self) -> None:
-        """El texto de la pastilla pasa a ser un campo. Enter o Enviar da la orden; Esc o × lo quita."""
+        """El texto de la barra pasa a ser un campo. Enter o Enviar da la orden. Esc o × lo quita."""
         if self.hc:
             u.SetForegroundWindow(self.hc)
             return
@@ -370,8 +490,8 @@ class Interfaz:
         if not os.environ.get("HEXFALL_VISIBLE"):
             u.SetWindowDisplayAffinity(self.hc, 0x11)
         self.he = u.CreateWindowExW(0, "EDIT", "", 0x50000080, 0, 0, 10, 10, self.hc, None, None, None)
-        self._letra = self._letra or g.CreateFontW(-round(13 * self.esc), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI")
-        u.SendMessageW(self.he, 0x30, self._letra, 1)
+        self._enviar = False
+        self._fuente_campo()
         u.SendMessageW(self.he, 0xC5, MAXIMO, 0)
         guia = ctypes.create_unicode_buffer("Escribe tu respuesta…" if self.duda else "Escribe tu orden…")
         u.SendMessageW(self.he, 0x1501, 1, ctypes.addressof(guia))
@@ -380,6 +500,13 @@ class Interfaz:
         u.SetForegroundWindow(self.hc)
         u.SetFocus(self.he)
         self.al_tocar("escribiendo")
+
+    def _fuente_campo(self):
+        vieja = self._letra
+        self._letra = g.CreateFontW(-round(dibujo.TEXTO * self.esc), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, "Segoe UI")
+        u.SendMessageW(self.he, 0x30, self._letra, 1)
+        if vieja:
+            g.DeleteObject(vieja)
 
     def _colocar_campo(self) -> None:
         a, b, c, d = self._zona_texto
@@ -422,7 +549,13 @@ class Interfaz:
 
     def _atender(self, h, msg, w, l):
         if self.hc and h == self.hc:
-            if msg == 0x133:  # WM_CTLCOLOREDIT: del color de la pastilla
+            if msg == 0x111 and w >> 16 == 0x300 and self.he:  # EN_CHANGE
+                texto = ctypes.create_unicode_buffer(MAXIMO + 1)
+                u.GetWindowTextW(self.he, texto, MAXIMO + 1)
+                self._enviar = bool(texto.value.strip())
+                self._repintar()
+                return 0
+            if msg == 0x133:  # WM_CTLCOLOREDIT: del color de la barra
                 g.SetTextColor(w, self._tinta)
                 g.SetBkColor(w, self._papel)
                 return self._brocha
@@ -439,39 +572,57 @@ class Interfaz:
             self._tictac()
         elif msg == AVISO:
             self._repintar()
-        elif msg == 0x20 and l & 0xFFFF == 1:  # WM_SETCURSOR: sobre el texto, el cursor de escribir
+        elif msg == 0x20 and l & 0xFFFF == 1:  # WM_SETCURSOR
             p = wintypes.POINT()
             u.GetCursorPos(byref(p))
             u.ScreenToClient(self.h, byref(p))
-            if self._donde(p.x, p.y) != "campo":
-                return None
-            u.SetCursor(u.LoadCursorW(None, 32513))
+            que = self._donde(p.x, p.y)
+            u.SetCursor(u.LoadCursorW(None, 32513 if que == "campo" else 32649 if que else 32646))
             return 1
         elif msg == 0x21:  # WM_MOUSEACTIVATE: que un clic aqui no quite el foco a tu app
             return 3
-        elif msg in (0x201, 0x204) and u.GetMessageExtraInfo() & 0xFFFFFFFF == MARCA_AGENTE:
+        elif msg in (0x201, 0x202, 0x204, 0x205) and u.GetMessageExtraInfo() & 0xFFFFFFFF == MARCA_AGENTE:
             return 0  # el agente no puede tocar sus propios botones (ni decirse que Si)
         elif msg == 0x201:
             p = wintypes.POINT()
             u.GetCursorPos(byref(p))
-            self._agarre = [(p.x, p.y), (self.x, self.y), False]
+            self._sobre = self._donde(ctypes.c_short(l).value, ctypes.c_short(l >> 16).value)
+            self._agarre = [(p.x, p.y), (self.x, self.y), False, self._sobre]
             u.SetCapture(self.h)
+            self._repintar()
+        elif msg == 0x200 and not self._agarre:
+            sobre = self._donde(ctypes.c_short(l).value, ctypes.c_short(l >> 16).value)
+            if self._sobre != sobre:
+                self._sobre = sobre
+                u.TrackMouseEvent(byref(RASTREO(ctypes.sizeof(RASTREO), 2, h, 0)))
+                self._repintar()
+        elif msg == 0x2A3:  # WM_MOUSELEAVE
+            self._sobre = None
+            self._repintar()
+        elif msg == 0x215 and self._agarre:  # WM_CAPTURECHANGED
+            self._agarre = None
+            self._repintar()
         elif msg == 0x200 and self._agarre:
             p = wintypes.POINT()
             u.GetCursorPos(byref(p))
-            (mx, my), (vx, vy), movido = self._agarre
-            if movido or abs(p.x - mx) + abs(p.y - my) > 6:
+            (mx, my), (vx, vy), movido, _ = self._agarre
+            if movido or abs(p.x - mx) + abs(p.y - my) > 6 * self.esc:
                 self._agarre[2] = True
+                self._sobre = None
                 self.x, self.y = vx + p.x - mx, vy + p.y - my
                 self._repintar()
         elif msg == 0x202 and self._agarre:
-            movido, self._agarre = self._agarre[2], None
+            movido, origen = self._agarre[2:]
+            self._agarre = None
             u.ReleaseCapture()
+            if movido:
+                self._pintado = None
+            self._repintar()
             if movido:
                 POSICION.parent.mkdir(exist_ok=True)
                 POSICION.write_text(json.dumps({"x": self.x, "y": self.y}), encoding="utf-8")
-            elif que := self._donde(ctypes.c_short(l & 0xFFFF).value, ctypes.c_short(l >> 16 & 0xFFFF).value):
-                self._accion(que)
+            elif origen and origen == self._donde(ctypes.c_short(l).value, ctypes.c_short(l >> 16).value):
+                self._accion(origen)
         elif msg == 0x205:
             self._abrir_menu()
         elif msg == 0x6 and w & 0xFFFF and not self._menu:  # activada: has pulsado su icono en la barra
@@ -489,13 +640,20 @@ class Interfaz:
         elif msg == 0x8004:
             self._acabar_de_escribir(False, avisar=False)
         elif msg == 0x8003:
+            _identidad_barra(self.h, quitar=True)
             u.DestroyWindow(self.hp)
             u.DestroyWindow(self.h)
         elif msg == 0x2:
             u.PostQuitMessage(0)
+        elif msg in (0x1A, 0x31A):  # WM_SETTINGCHANGE, WM_THEMECHANGED
+            self._tema()
+            self._repintar()
         elif msg in (0x7E, 0x2E0):  # cambio de pantalla o de escala
-            self._colocar()
-            self._pintado = self._letra = None
+            if msg == 0x2E0:
+                self.esc = max(1.0, (w & 0xFFFF) / 96)
+                if self.he:
+                    self._fuente_campo()
+            self._pintado = None
             self._repintar()
         else:
             return None

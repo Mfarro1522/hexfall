@@ -67,25 +67,38 @@ async def main():
         ok = L.suena_igual(oido, dicho) is vale; mal += not ok; print("BIEN" if ok else "MAL ", "acepta" if vale else "rechaza", dicho)
     q = L.pregunta_final("Task: pon Bad\nExpected effect: Bloc de notas abierto").splitlines()
     ok = q[0] == "Task: pon Bad" and "Bloc de notas" not in q[1] and "unverified" in q[2] and "Bloc de notas" in q[2]; mal += not ok; print("BIEN" if ok else "MAL ", "la comprobacion final juzga la tarea, no el informe")
-    p = L.con_esfuerzo("m", [], [], 10); ok = p.get("output_config") == {"effort": "low"}; mal += not ok; print("BIEN" if ok else "MAL ", "esfuerzo bajo al decidir")
-    m = L.a_fondo.set(True); ok = "output_config" not in L.con_esfuerzo("m", [], [], 10); L.a_fondo.reset(m); mal += not ok; print("BIEN" if ok else "MAL ", "a fondo al comprobar")
+    ok = "reliable" not in "\n".join(q) and "- copiado: «x»" in L.pregunta_final("Task: a\nExpected effect: b", "- copiado: «x»"); mal += not ok; print("BIEN" if ok else "MAL ", "y lleva las pruebas si las hay")
     # espera ante 429: repite solo si no habia llegado nada
-    L.ESPERAS = (0, 0)
+    L.ESPERAS = L.CORTES = (0, 0)
+    import httpx
     class P:
+        name = "pi:minimax/x"
         def __init__(s, guion): s.g = guion; s.n = 0
         async def stream(s):
             s.n += 1
             for x in s.g[s.n - 1]:
                 if isinstance(x, int): raise PR.ProviderError("HTTP", status=x)
+                if x == "sin saldo": raise PR.ProviderError("HTTP 429: Insufficient balance. Please recharge.", status=429)
+                if x == "sin red": raise httpx.ConnectError("getaddrinfo failed")
                 yield x
     async def corre(g):
         p = L.con_esperas(P(g)); out = []
         try:
             async for x in p.stream(): out.append(x)
         except PR.ProviderError as e: out.append(e.status)
+        except httpx.ConnectError: out.append("sin red")
         return out, p.n
-    for g, esp in [([[429], [429], ["a"]], (["a"], 3)), ([["a", 429], ["b"]], (["a", 429], 1)), ([[401], ["b"]], ([401], 1)), ([[429]] * 3, ([429], 3))]:
+    for g, esp in [([[429], [429], ["a"]], (["a"], 3)), ([["a", 429], ["b"]], (["a", 429], 1)), ([[401], ["b"]], ([401], 1)), ([[429]] * 3, ([429], 3)),
+                   ([["sin saldo"], ["b"]], ([429], 1)), ([[], ["b"]], (["b"], 2)), ([[], [], [], ["b"]], ([], 3)),
+                   ([["sin red"], ["sin red"], ["b"]], (["b"], 3)), ([["sin red"]] * 3, (["sin red"], 3)), ([["a", "sin red"], ["b"]], (["a", "sin red"], 1))]:
         r = await corre(g); mal += r != esp; print("BIEN" if r == esp else "MAL ", "429:", g, "->", r)
+    # lo que escribe en un documento que abrio vacio es suyo: rehacerlo no pregunta. Lo que ya tenia texto, no
+    L.Cerebro.actual = c = type("C", (), {"mios": set()})()
+    pone = {"t": ""}
+    L.foco.contenido = lambda n: pone["t"]
+    ED2 = {"editor": True, "role": "group"}
+    ok = L.es_suyo(ED2); pone["t"] = "x"; ok = ok and L.es_suyo(ED2); c.mios = set(); ok = ok and not L.es_suyo(ED2) and not L.es_suyo({"role": "field"}); L.Cerebro.actual = None
+    mal += not ok; print("BIEN" if ok else "MAL ", "puede rehacer lo que escribio en un documento vacio, y no lo que ya estaba")
     print("FALLOS:", mal)
     return mal
 sys.exit(asyncio.run(main()))

@@ -1,15 +1,14 @@
-# Hexfall (uso propio)
+# Hexfall
 
-Un compañero flotante para Windows: le dices o le escribes algo y lo hace en tu PC.
-[Hex](https://github.com/anomalyco/hex) es su oído, [Freefall](https://github.com/walidboulanouar/freefall) sus manos y MiniMax quien mira la pantalla y decide.
+Un asistente flotante para Windows. Habla o escribe una orden, sigue cada paso y decide cuándo puede actuar en tu PC.
 
-![La barra de Hexfall: escuchando, escribiendo y trabajando](docs/barra.png)
+![El símbolo azul de Hexfall y la barra en modo claro y oscuro al escuchar, escribir y trabajar](docs/barra.png)
 
-¿Vas a cambiar el código? Lee [cómo funciona por dentro](docs/como-funciona.md).
+[Hex](https://github.com/anomalyco/hex) transcribe tu voz en el equipo, el modelo que elijas de [Pi Agent](docs/como-funciona.md#el-modelo-y-su-clave) interpreta la pantalla y [Freefall](https://github.com/walidboulanouar/freefall) ejecuta las acciones. Puedes consultar [cómo funciona por dentro](docs/como-funciona.md).
 
 ## Instalar
 
-Necesitas Windows 10 (2004 o posterior) u 11, un plan de MiniMax y [Pi Agent](docs/como-funciona.md#la-clave) con su clave puesta.
+Necesitas Windows 10 (2004 o posterior) u 11 y [Pi Agent](docs/como-funciona.md#el-modelo-y-su-clave) con la clave o la sesión de al menos un modelo que vea imágenes.
 
 1. Copia o clona esta carpeta donde quieras tenerla.
 2. En PowerShell, dentro de ella:
@@ -28,37 +27,38 @@ desde la nueva (si lo tenías anclado a la barra, desánclalo y vuelve a anclarl
 
 ## Usar
 
-Al abrirse ya escucha.
+Al abrirse, Hexfall prepara el micrófono. Cuando veas **Escuchando**, habla. Los tres trazos del símbolo responden al volumen de tu voz. Después de unos segundos en reposo, solo queda el símbolo flotante.
 
 | Quieres | Haz |
 |---|---|
-| Hablarle | Habla y calla: empieza solo. Para otra orden, pulsa el hexágono o su icono de la barra |
+| Hablarle | Habla y haz una pausa. Para terminar antes o iniciar otra orden, pulsa el símbolo azul o el icono de la barra de tareas |
 | Hablarle con ruido alrededor | Mantén **Ctrl derecho** mientras hablas: así sabe que es para él |
 | Escribirle | Haz clic en «Habla o escribe…». El micrófono se apaga. **Enter** la envía, **Esc** la quita |
 | Contestar a una pregunta | Hablando o escribiendo, igual que una orden. Si no contestas, la pregunta se queda ahí |
 | Pararlo | Botón **Parar**, o **Esc** dos veces seguidas |
 | Moverlo | Arrástralo: recuerda el sitio |
-| Ver los registros o salir | Botón derecho |
+| Ver los registros o salir | Abre el menú **…** o haz clic derecho en el flotante |
 
 Pídele la tarea completa, no los pasos: «busca el tráiler de Dune en YouTube y ponlo», no «abre Chrome».
 Mientras trabaja puedes mover el ratón; un clic o una tecla tuya lo pausan. No se le puede escribir hasta que acabe.
 
-### Colores
+### Estados
+
+La barra sigue el tema claro u oscuro de Windows. Junto al nombre de Hexfall aparece el estado actual.
 
 | Color | Qué pasa |
 |---|---|
-| Gris | En reposo, o te lee |
-| Verde azulado | Escucha |
-| Ámbar | Piensa o comprueba |
+| Gris | En reposo o conectando el micrófono |
+| Azul | Escucha tu voz o recibe texto. El micrófono se apaga al escribir |
+| Ámbar | Transcribe, piensa o comprueba |
 | Coral | Está usando el PC |
-| Violeta | Pregunta (antes de enviar, borrar, pagar, escribir claves o perder texto) |
+| Violeta | Pide confirmación. Si la cuenta atrás llega a cero, rechaza la acción |
 | Verde | Terminó y lo comprobó |
 | Rojo | Algo falló |
 
 ### Cuota
 
-Debajo de la barra ves cuánto te queda del plan de MiniMax y hasta cuándo. Hay un límite de 5 horas y otro
-semanal: enseña el que tengas más cerca de acabarse. Por debajo del 20 % se pone ámbar y por debajo del 5 %, rojo.
+Si usas un modelo del plan de MiniMax, en la parte inferior de la barra ves cuánto te queda y hasta cuándo. De los límites de 5 horas y semanal, muestra el que tengas más cerca de agotar. DeepSeek solo gasta del semanal. Por debajo del 20 % se pone ámbar y por debajo del 5 %, rojo.
 La cuota es de todo tu plan, así que también baja con lo que gastes en otros programas. Si MiniMax no contesta, no sale nada.
 
 ### Lo que no hace
@@ -66,6 +66,7 @@ La cuota es de todo tu plan, así que también baja con lo que gastes en otros p
 - Lo que ya tenías abierto es tuyo: no escribe ahí si antes no ha elegido esa ventana, y para navegar abre una pestaña nueva.
 - No sustituye texto seleccionado de un documento sin preguntar.
 - Sin tu «Sí» no envía, no borra, no paga y no escribe contraseñas. Si no contestas en un minuto, es que no.
+- No da a «Me gusta», «Suscribirse» ni «Seguir» si no se lo has pedido, y no guarda archivos por su cuenta.
 
 Son frenos, no garantías: el modelo se puede equivocar. No lo dejes solo con algo que no puedas deshacer.
 
@@ -75,37 +76,51 @@ Están en `config.toml`, y se leen en cada tarea:
 
 | Ajuste | Para qué |
 |---|---|
-| `provider` | El modelo. Cambia solo lo que va tras `anthropic:` (`MiniMax-M3.1-Flash` es rápido; `MiniMax-M4` gasta más) |
+| `provider` | El modelo, con el nombre que usa Pi Agent: `pi:empresa/modelo`. Vale cualquiera que vea imágenes ([cuáles hemos probado](#qué-modelo-elegir)) |
 | `reasoning_effort` | Cuánto razona cada paso: `low`, `medium` o `high`. Este se lee al abrir Hexfall |
 | `max_turns`, `max_seconds` | Cuándo rendirse: 40 pasos o 15 minutos |
 | `confirmations` | Déjalo en `true`: es lo que pregunta antes de enviar, borrar o pagar |
+
+### Qué modelo elegir
+
+Probados con órdenes reales en YouTube el 26/12/2026. Son una o dos pruebas de cada: orientan, no miden.
+
+| Modelo | Copiar el primer comentario en el Bloc de notas | Poner una canción |
+|---|---|---|
+| `pi:minimax/DeepSeek-Flash` (el de fábrica; va en el plan de MiniMax) | 79 y 137 s | 52 s |
+| `pi:openai/gpt-6-luna` | 47 s; otra vez, 74 s y con un número de más | 22 s |
+| `pi:openai/gpt-6.2-sol` | 35 y 36 s | Se niega a poner canciones de YouTube |
+
+`pi:zai/glm-5.3-flash` funciona y apunta bien con capturas sueltas, pero aún no ha hecho una orden entera.
 
 ## Qué sale del PC
 
 | A dónde | Qué |
 |---|---|
-| MiniMax, durante una tarea | Capturas de **toda la pantalla**, la orden, el título de la ventana de delante y qué otras apps hay abiertas o sonando |
-| MiniMax, al hablarle | El texto de lo que has dicho, para arreglar lo mal oído. El sonido no sale del PC |
-| MiniMax, para la cuota | Solo la clave |
+| La empresa del modelo elegido, durante una tarea | Capturas de **toda la pantalla**, la orden, el título de la ventana de delante, qué otras apps hay abiertas o sonando y el texto que copie. Al terminar, también el del documento que quede delante en el Bloc de notas, Notepad++ o Word |
+| La misma, al hablarle | El texto de lo que has dicho, para arreglar lo mal oído. El sonido no sale del PC |
+| MiniMax, para la cuota | Solo la clave, y solo si usas un modelo suyo |
 
 Antes de pedirle algo, cierra lo que no quieras que se vea. Hexfall no aparece en las capturas, tampoco en las que hagas tú.
 
 La clave se lee de Pi Agent y solo se tiene en memoria. En `registros/` se queda, sin salir del PC, lo que pediste, lo que
-hizo el agente y cuánto tardó; no guarda capturas ni el texto que escribe. Nada los borra solos: puedes vaciar la carpeta cuando quieras.
+hizo el agente y cuánto tardó; no guarda capturas ni el texto que escribe o copia. Nada los borra solos: puedes vaciar la carpeta cuando quieras.
 
 ## Si algo no va
 
 | Ves | Prueba |
 |---|---|
 | Desde Inicio no se abre | ¿Moviste la carpeta? Ejecuta `acceso.ps1` desde la nueva |
-| «No encuentro la clave de MiniMax en Pi Agent» | Pon la clave de MiniMax en Pi Agent y vuelve a abrir Hexfall |
-| «MiniMax no acepta la clave» | Ha caducado o es de otro tipo: tiene que ser la del plan |
-| «MiniMax tiene tu plan al límite» | Mira la cuota. Si te queda, son demasiadas peticiones seguidas: espera un minuto |
+| «No encuentro la clave de…» o «La sesión de… ha caducado» | Entra en esa empresa desde Pi Agent y vuelve a abrir Hexfall |
+| «Pi Agent no tiene el modelo…» o «… no ve imágenes» | Elige otro en `provider`. Los que tienes: `pi --list-models` |
+| «… no acepta la clave» | Ha caducado o es de otro tipo. Con MiniMax tiene que ser la del plan |
+| «Tu cuenta de… no tiene saldo» | Recárgala o elige otro modelo |
+| «… tiene tu plan al límite» | Mira tu cuota. Si te queda, son demasiadas peticiones seguidas: espera un minuto |
 | «Falta Hex» o «Hex no está listo» | Ejecuta `instalar.ps1`, o abre Hex y revisa el micrófono. Mientras, escríbele |
 | «No te he oído» | Mira en Hex que el micrófono sea el tuyo. O haz clic ahí y escribe |
 | Oye mal los nombres | Añádelos a la lista de palabras de Hex, o escríbelos |
 | «Me atasqué» o «Me quedé sin pasos» | Divide la tarea en dos |
-| Otra cosa | Botón derecho, **Ver registros**: abre el `.log` más reciente |
+| Otra cosa | En **…** elige **Ver registros** y abre el `.log` más reciente |
 
 ## Licencias
 
