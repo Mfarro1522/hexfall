@@ -24,19 +24,23 @@ def _hex(*orden: str, espera_s: float = 20) -> subprocess.CompletedProcess:
                           errors="replace", timeout=espera_s, creationflags=SIN_VENTANA)
 
 
-def preparar() -> None:
-    """Abre Hex si hace falta y espera a que pueda escuchar."""
+def preparar(cancelar: threading.Event) -> None:
+    """Abre Hex si hace falta y espera a que pueda escuchar, o a que canceles."""
     if not HEX.is_file():
         raise SinVoz("Falta Hex: ejecuta instalar.ps1")
     try:
-        _hex("start", espera_s=40)
+        abriendo = subprocess.Popen([str(HEX), "start"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.DEVNULL, creationflags=SIN_VENTANA)
+        fin = time.monotonic() + 40
+        while abriendo.poll() is None and time.monotonic() < fin:
+            if cancelar.wait(0.1):
+                return
         for _ in range(40):
             estado = _hex("status").stdout
             if "not installed" in estado:
                 raise SinVoz("Hex aún está descargando su modelo de voz")
-            if "running: Enabled" in estado:
+            if "running: Enabled" in estado or cancelar.wait(0.25):
                 return
-            time.sleep(0.25)
     except (OSError, subprocess.TimeoutExpired):
         pass
     raise SinVoz("Hex no está listo: abre su ventana y revisa el micrófono")
@@ -133,7 +137,9 @@ def oir(cancelar: threading.Event, basta: threading.Event, sigue_pulsada=None, a
     try:
         g = Grabacion()
     except (OSError, ValueError, KeyError, httpx.HTTPError):
-        preparar()
+        preparar(cancelar)
+        if cancelar.is_set():
+            return None
         try:
             g = Grabacion()
         except (OSError, ValueError, KeyError, httpx.HTTPError):

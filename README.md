@@ -1,17 +1,53 @@
 # Hexfall (uso propio)
 
-Un compañero flotante: le dices algo y lo hace en tu PC. Hex es su oído y Freefall sus manos.
+Un compañero flotante para Windows: le dices o le escribes algo y lo hace en tu PC.
+[Hex](https://github.com/anomalyco/hex) es su oído, [Freefall](https://github.com/walidboulanouar/freefall) sus manos y MiniMax quien mira la pantalla y decide.
+
+![La barra de Hexfall: escuchando, escribiendo y trabajando](docs/barra.png)
+
+¿Vas a cambiar el código? Lee [cómo funciona por dentro](docs/como-funciona.md).
+
+## Instalar
+
+Necesitas Windows 10 (2004 o posterior) u 11, un plan de MiniMax y [Pi Agent](docs/como-funciona.md#la-clave) con su clave puesta.
+
+1. Copia o clona esta carpeta donde quieras tenerla.
+2. En PowerShell, dentro de ella:
+
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\instalar.ps1
+   ```
+
+   Descarga el motor de Python (del instalador oficial de Freefall) y Hex, comprueba la huella de cada
+   descarga y pone **Hexfall** en Inicio. No pide administrador. Si algo ya estaba, no lo repite.
+3. Abre Hex una vez para que descargue su modelo de voz (739 MB) y elige tu micrófono.
+4. Busca **Hexfall** en Inicio y ánclalo a la barra de tareas.
+
+**Si mueves la carpeta**, el acceso de Inicio se queda apuntando a la vieja. Se arregla ejecutando `acceso.ps1`
+desde la nueva (si lo tenías anclado a la barra, desánclalo y vuelve a anclarlo).
 
 ## Usar
 
-1. `instalar.ps1` una vez en cada PC. Después, busca **Hexfall** en Inicio y ánclalo a la barra.
-2. Al abrirse ya escucha. Habla y calla: empieza solo. Para otra orden, púlsalo, mantén
-   **Ctrl derecho** o pulsa su icono de la barra. Botón derecho: escribir la orden, registros, salir.
-3. Se para con su botón o con Esc dos veces. Se puede arrastrar.
+Al abrirse ya escucha.
+
+| Quieres | Haz |
+|---|---|
+| Hablarle | Habla y calla: empieza solo. Para otra orden, pulsa el hexágono o su icono de la barra |
+| Hablarle con ruido alrededor | Mantén **Ctrl derecho** mientras hablas: así sabe que es para él |
+| Escribirle | Haz clic en «Habla o escribe…». El micrófono se apaga. **Enter** la envía, **Esc** la quita |
+| Contestar a una pregunta | Hablando o escribiendo, igual que una orden. Si no contestas, la pregunta se queda ahí |
+| Pararlo | Botón **Parar**, o **Esc** dos veces seguidas |
+| Moverlo | Arrástralo: recuerda el sitio |
+| Ver los registros o salir | Botón derecho |
+
+Pídele la tarea completa, no los pasos: «busca el tráiler de Dune en YouTube y ponlo», no «abre Chrome».
+Mientras trabaja puedes mover el ratón; un clic o una tecla tuya lo pausan. No se le puede escribir hasta que acabe.
+
+### Colores
 
 | Color | Qué pasa |
 |---|---|
-| Gris | En reposo |
+| Gris | En reposo, o te lee |
 | Verde azulado | Escucha |
 | Ámbar | Piensa o comprueba |
 | Coral | Está usando el PC |
@@ -19,29 +55,58 @@ Un compañero flotante: le dices algo y lo hace en tu PC. Hex es su oído y Free
 | Verde | Terminó y lo comprobó |
 | Rojo | Algo falló |
 
-Lo que ya tenías abierto es tuyo: no escribe ahí si antes no lo ha elegido (con `open` o pulsando dentro).
-Si hay un cambio nuevo en el repo, se reinicia solo con él en la siguiente orden.
+### Cuota
 
-## Piezas
+Debajo de la barra ves cuánto te queda del plan de MiniMax y hasta cuándo. Hay un límite de 5 horas y otro
+semanal: enseña el que tengas más cerca de acabarse. Por debajo del 20 % se pone ámbar y por debajo del 5 %, rojo.
+La cuota es de todo tu plan, así que también baja con lo que gastes en otros programas. Si MiniMax no contesta, no sale nada.
 
-| Archivo | Qué hace |
+### Lo que no hace
+
+- Lo que ya tenías abierto es tuyo: no escribe ahí si antes no ha elegido esa ventana, y para navegar abre una pestaña nueva.
+- No sustituye texto seleccionado de un documento sin preguntar.
+- Sin tu «Sí» no envía, no borra, no paga y no escribe contraseñas. Si no contestas en un minuto, es que no.
+
+Son frenos, no garantías: el modelo se puede equivocar. No lo dejes solo con algo que no puedas deshacer.
+
+## Ajustes
+
+Están en `config.toml`, y se leen en cada tarea:
+
+| Ajuste | Para qué |
 |---|---|
-| `hexfall.py` | El programa: une la voz, el flotante y la tarea |
-| `ventana.py`, `dibujo.py` | El flotante, el icono de la barra y el puntero |
-| `abrir.py` | Abrir apps, carpetas y páginas, y decirle al modelo qué ventana hay delante |
-| `raton.py`, `foco.py` | Pulsar sin mover el ratón y saber qué se pulsa o dónde se escribe |
-| `voz.py`, `sonido.py` | Grabar con Hex, notar cuándo termina la frase y saber qué app está sonando |
-| `tarea.py`, `config.toml` | Una tarea con MiniMax: permisos y verificación final |
-| `nucleo/` | [Freefall](https://github.com/walidboulanouar/freefall), MIT, sin cambios |
-
-[Hex](https://github.com/anomalyco/hex) (Anomaly, MIT) se instala aparte.
+| `provider` | El modelo. Cambia solo lo que va tras `anthropic:` (`MiniMax-M3.1-Flash` es rápido; `MiniMax-M4` gasta más) |
+| `reasoning_effort` | Cuánto razona cada paso: `low`, `medium` o `high`. Este se lee al abrir Hexfall |
+| `max_turns`, `max_seconds` | Cuándo rendirse: 40 pasos o 15 minutos |
+| `confirmations` | Déjalo en `true`: es lo que pregunta antes de enviar, borrar o pagar |
 
 ## Qué sale del PC
 
-Mientras hace una tarea: capturas de toda la pantalla y el texto de la orden, a MiniMax. La voz no
-sale; el texto de lo que dices sí, para arreglar lo mal oído. Hexfall no aparece en las capturas, tampoco en las que hagas tú. La clave de MiniMax se lee
-de Pi Agent y nunca se guarda aquí.
+| A dónde | Qué |
+|---|---|
+| MiniMax, durante una tarea | Capturas de **toda la pantalla**, la orden, el título de la ventana de delante y qué otras apps hay abiertas o sonando |
+| MiniMax, al hablarle | El texto de lo que has dicho, para arreglar lo mal oído. El sonido no sale del PC |
+| MiniMax, para la cuota | Solo la clave |
 
-## Pruebas
+Antes de pedirle algo, cierra lo que no quieras que se vea. Hexfall no aparece en las capturas, tampoco en las que hagas tú.
 
-`pruebas/probar.cmd`: sin internet, sin grabar y sin mover el ratón.
+La clave se lee de Pi Agent y solo se tiene en memoria. En `registros/` se queda, sin salir del PC, lo que pediste, lo que
+hizo el agente y cuánto tardó; no guarda capturas ni el texto que escribe. Nada los borra solos: puedes vaciar la carpeta cuando quieras.
+
+## Si algo no va
+
+| Ves | Prueba |
+|---|---|
+| Desde Inicio no se abre | ¿Moviste la carpeta? Ejecuta `acceso.ps1` desde la nueva |
+| «No encuentro la clave de MiniMax en Pi Agent» | Pon la clave de MiniMax en Pi Agent y vuelve a abrir Hexfall |
+| «MiniMax no acepta la clave» | Ha caducado o es de otro tipo: tiene que ser la del plan |
+| «MiniMax tiene tu plan al límite» | Mira la cuota. Si te queda, son demasiadas peticiones seguidas: espera un minuto |
+| «Falta Hex» o «Hex no está listo» | Ejecuta `instalar.ps1`, o abre Hex y revisa el micrófono. Mientras, escríbele |
+| «No te he oído» | Mira en Hex que el micrófono sea el tuyo. O haz clic ahí y escribe |
+| Oye mal los nombres | Añádelos a la lista de palabras de Hex, o escríbelos |
+| «Me atasqué» o «Me quedé sin pasos» | Divide la tarea en dos |
+| Otra cosa | Botón derecho, **Ver registros**: abre el `.log` más reciente |
+
+## Licencias
+
+`nucleo/` es Freefall (MIT) y Hex (Anomaly, MIT) se instala aparte. Sus licencias están en `licencias/`.

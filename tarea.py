@@ -58,6 +58,11 @@ def cargar_clave() -> None:
     os.environ[CLAVE] = datos["minimax"]["key"]
 
 
+def modelo() -> str:
+    """El de config.toml, sin el formato de API que lleva delante."""
+    return tomllib.loads((AQUI / "config.toml").read_text(encoding="utf-8"))["provider"].partition(":")[2]
+
+
 # --------------------------------------------------------- confirmacion
 class Pregunta:
     abierta = False

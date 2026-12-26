@@ -16,7 +16,8 @@ ESTADOS = {
     "listo": ("#3B6D11", "#EAF3DE", "Listo"),
     "error": ("#A32D2D", "#FCEBEB", "Problema"),
 }
-ANCHO, ALTO, HEX = 440, 128, 64  # a escala 1
+ANCHO, ALTO, HEX = 440, 160, 64  # a escala 1
+INVITA = "Habla o escribe…"
 CUADROS = 24  # posiciones del anillo al girar
 SS = 4  # se dibuja a 4x y se reduce: bordes suaves
 
@@ -107,25 +108,32 @@ def _lineas(texto: str, f, ancho: float, maximo: int = 2) -> list[str]:
     return filas
 
 
+def colores(oscuro: bool) -> tuple[str, str, str, str]:
+    """papel, tinta, tinta suave y borde"""
+    return ("#2B2B2B", "#F2F2F2", "#A8A8A8", "#555555") if oscuro else ("#FFFFFF", "#1C1C1C", "#6A6A6A", "#B9B9B9")
+
+
 @lru_cache(32)
-def etiqueta(texto: str, botones: tuple[str, ...], estado: str, esc: float, oscuro: bool):
-    """La pastilla con el texto y sus botones: (imagen, zonas de cada boton)."""
+def etiqueta(texto: str, botones: tuple[str, ...], estado: str, esc: float, oscuro: bool, campo: bool = False):
+    """La pastilla con el texto y sus botones: (imagen, zonas de cada boton, zona del texto).
+    campo: a todo lo ancho y vacia, porque encima va lo que estas escribiendo."""
     f = fuente(round(13 * esc * SS))
-    papel, tinta = ("#2B2B2B", "#F2F2F2") if oscuro else ("#FFFFFF", "#1C1C1C")
-    borde = "#555555" if oscuro else "#B9B9B9"
+    papel, tinta, suave, borde = colores(oscuro)
+    tinta_texto = suave if texto == INVITA else tinta
     k = esc * SS
     anchos = [f.getlength(b) + 22 * k for b in botones]
     libre = (ANCHO - 8) * k - sum(anchos) - 6 * k * len(botones) - 28 * k
-    filas = _lineas(texto, f, libre)
+    filas = [""] if campo else _lineas(texto, f, libre)
     alto_fila = 18 * k
-    w = max(f.getlength(s) for s in filas) + 28 * k + sum(anchos) + 6 * k * len(botones)
+    ancho_texto = libre if campo or texto == INVITA else max(f.getlength(s) for s in filas)
+    w = ancho_texto + 28 * k + sum(anchos) + 6 * k * len(botones)
     h = max(alto_fila * len(filas) + 12 * k, 34 * k)
     im = Image.new("RGBA", (round(w), round(h)), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     d.rounded_rectangle((k / 2, k / 2, w - k / 2, h - k / 2), min(17 * k, h / 2), fill=papel, outline=borde, width=round(k))
     y = (h - alto_fila * len(filas)) / 2 + alto_fila / 2
     for s in filas:
-        d.text((14 * k, y), s, fill=tinta, font=f, anchor="lm")
+        d.text((14 * k, y), s, fill=tinta_texto, font=f, anchor="lm")
         y += alto_fila
     zonas, x = [], w - 5 * k - sum(anchos) - 6 * k * (len(botones) - 1)
     for i, (b, a) in enumerate(zip(botones, anchos)):
@@ -136,22 +144,57 @@ def etiqueta(texto: str, botones: tuple[str, ...], estado: str, esc: float, oscu
         d.text((x + a / 2, h / 2), b, fill="#FFFFFF" if lleno else tinta, font=f, anchor="mm")
         zonas.append(tuple(round(v / SS) for v in caja))
         x += a + 6 * k
-    return im.resize((round(w / SS), round(h / SS)), Image.LANCZOS), tuple(zonas)
+    return im.resize((round(w / SS), round(h / SS)), Image.LANCZOS), tuple(zonas), \
+        tuple(round(v / SS) for v in (14 * k, 0, 14 * k + ancho_texto, h))
 
 
-def flotante(estado, texto, botones, esc, oscuro, cuadro=0, pulso=0):
-    """La ventana entera: (imagen RGBA, zona del hexagono, zonas de los botones)."""
+@lru_cache(32)
+def nota(texto: str, queda: int | None, esc: float, oscuro: bool) -> Image.Image:
+    """La pastilla pequena de debajo. queda: tanto por ciento que llena su hexagono; None, sin hexagono."""
+    k = esc * SS
+    f = fuente(round(11.5 * k))
+    papel, tinta, _, borde = colores(oscuro)
+    izq = 26 * k if queda is not None else 12 * k
+    filas = _lineas(texto, f, (ANCHO - 8) * k - izq - 12 * k)
+    w, h = izq + max(f.getlength(s) for s in filas) + 12 * k, (15 * len(filas) + 8) * k
+    im = Image.new("RGBA", (round(w), round(h)), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle((k / 2, k / 2, w - k / 2, h - k / 2), 11.5 * k, fill=papel, outline=borde, width=round(k))
+    if queda is not None:
+        color = ESTADOS["error" if queda < 5 else "piensa" if queda < 20 else "listo"][0] if not oscuro else \
+            ("#F08A8A" if queda < 5 else "#E5A94F" if queda < 20 else "#8FC25A")
+        lado = round(13 * k)
+        lleno = Image.new("L", (lado, lado), 0)
+        m = ImageDraw.Draw(lleno)
+        m.polygon(_vertices(lado / 2, lado / 2 - k), fill=255)
+        alto = lado - 2 * k
+        m.rectangle((0, 0, lado, k + alto * (1 - queda / 100)), fill=0)
+        o = (round(9 * k), round((h - lado) / 2))
+        im.paste(color, (*o, o[0] + lado, o[1] + lado), lleno)
+        v = [(x + o[0], y + o[1]) for x, y in _vertices(lado / 2, lado / 2 - k)]
+        d.line([*v, v[0], v[1]], fill=color, width=round(1.4 * k), joint="curve")
+    for i, s in enumerate(filas):
+        d.text((izq, (4 + 15 * i + 7.5) * k), s, fill=tinta, font=f, anchor="lm")
+    return im.resize((round(w / SS), round(h / SS)), Image.LANCZOS)
+
+
+def flotante(estado, texto, botones, esc, oscuro, cuadro=0, pulso=0, campo=False, debajo=None):
+    """La ventana entera: (imagen RGBA, zona del hexagono, zonas de los botones, zona del texto).
+    debajo: (texto, tanto por ciento o None) de la pastilla pequena."""
     W, H, lado = round(ANCHO * esc), round(ALTO * esc), round(HEX * esc)
     im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
     hx = ((W - lado) // 2, round(2 * esc))
     im.alpha_composite(hexagono(estado, lado, cuadro, pulso), hx)
-    zonas = ()
-    if texto:
-        p, zs = etiqueta(texto, tuple(botones), estado, esc, oscuro)
+    zonas, zona_texto = (), (0, 0, 0, 0)
+    if texto or campo:
+        p, zs, zt = etiqueta(texto, tuple(botones), estado, esc, oscuro, campo)
         o = ((W - p.width) // 2, hx[1] + lado + round(4 * esc))
         im.alpha_composite(p, o)
-        zonas = tuple((a + o[0], b + o[1], c + o[0], d + o[1]) for a, b, c, d in zs)
-    return im, (*hx, hx[0] + lado, hx[1] + lado), zonas
+        *zonas, zona_texto = ((a + o[0], b + o[1], c + o[0], d + o[1]) for a, b, c, d in (*zs, zt))
+        if debajo:
+            q = nota(*debajo, esc, oscuro)
+            im.alpha_composite(q, ((W - q.width) // 2, o[1] + p.height + round(4 * esc)))
+    return im, (*hx, hx[0] + lado, hx[1] + lado), tuple(zonas), zona_texto
 
 
 @lru_cache(8)

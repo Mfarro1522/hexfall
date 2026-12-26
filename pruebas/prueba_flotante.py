@@ -1,5 +1,6 @@
 """El flotante: aparece un momento en pantalla. No escucha ni mueve el raton."""
 import ctypes
+import ctypes.wintypes
 import sys
 import threading
 import time
@@ -57,6 +58,62 @@ ve("vuelve a lo que estaba", ui.estado == "trabaja" and ui.botones == ("Parar",)
 with ui.apartada():
     ve("los clics del agente lo atraviesan", bool(u.GetWindowLongPtrW(ui.h, -20) & ventana.TRASPASA))
 ve("y luego vuelve a poder tocarse", not u.GetWindowLongPtrW(ui.h, -20) & ventana.TRASPASA)
+
+# --- escribir. El foco no se pide de verdad, para no quitartelo: se apunta quien lo pide.
+focos, pedir_foco = [], u.SetForegroundWindow
+u.SetForegroundWindow = lambda h: focos.append(h) or 1
+frente = u.GetForegroundWindow
+u.GetForegroundWindow = lambda: focos[-1] if focos else frente()
+
+
+def teclea(texto, fin=0x0D):
+    for c in texto:
+        u.SendMessageW(ui.he, 0x102, ord(c), 0)
+    u.PostMessageW(ui.he, 0x100, fin, 0)
+    time.sleep(0.15)
+
+
+def abre_campo():
+    toques.clear()
+    focos.clear()
+    clic(ui._zona_texto)
+    time.sleep(0.1)
+
+
+clic(ui._zona_texto)
+ve("mientras trabaja no se puede escribir", not ui.escribiendo)
+ui.cuota = (98, "MiniMax: te queda el 98 % hasta el domingo")
+ui.poner("escucha", ventana.dibujo.INVITA, "Cancelar")
+time.sleep(0.2)
+ui._antes = tuya = antes or 1
+abre_campo()
+ve("clic en el texto abre el campo y le da el foco", ui.escribiendo and focos == [ui.hc] and toques == ["escribiendo"])
+u.GetWindowDisplayAffinity(ui.hc, ctypes.byref(a))
+ve("el campo tampoco sale en las capturas", a.value == 0x11)
+r1, r2 = ctypes.wintypes.RECT(), ui._zona_texto
+u.GetWindowRect(ui.hc, ctypes.byref(r1))
+ve("encaja dentro de la barra", r1.left == ui.x + r2[0] and r1.right == ui.x + r2[2] and ui.y + r2[1] < r1.top < r1.bottom < ui.y + r2[3])
+teclea("", 0x0D)
+ve("Enter sin nada escrito no lo cierra", ui.escribiendo and toques == ["escribiendo"])
+teclea("Abre YouTube y pon «Mañana» ")
+ve("Enter da la orden, con tildes y eñes", toques[-1] == "orden:Abre YouTube y pon «Mañana»" and not ui.escribiendo)
+ve("y el foco vuelve a tu app", focos[-1] == tuya)
+abre_campo()
+teclea("no", 0x1B)
+ve("Esc lo quita sin dar la orden", toques[-1] == "sin orden" and not ui.escribiendo)
+abre_campo()
+for c in "hola":
+    u.SendMessageW(ui.he, 0x102, ord(c), 0)
+clic(ui._zonas[0])
+ve("boton Enviar", toques[-1] == "orden:hola")
+abre_campo()
+clic(ui._zonas[1])
+ve("boton ×", toques[-1] == "sin orden")
+abre_campo()
+ui.quitar_campo()
+ve("al empezar una tarea se quita solo, sin avisar", not ui.escribiendo and toques == ["escribiendo"] and focos[-1] == tuya)
+u.SetForegroundWindow, u.GetForegroundWindow = pedir_foco, frente
+
 h = u.FindWindowW(ventana.CLASE, None)
 ve("quien busca a Hexfall encuentra el flotante", h == ui.h)
 u.PostMessageW(h, ventana.INVOCAR, 0, 0)
