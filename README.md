@@ -4,7 +4,7 @@ Un asistente flotante para Windows. Habla o escribe una orden, sigue cada paso y
 
 ![El símbolo azul de Hexfall y la barra en modo claro y oscuro al escuchar, escribir y trabajar](docs/barra.png)
 
-[Hex](https://github.com/anomalyco/hex) transcribe tu voz en el equipo, el modelo que elijas de [Pi Agent](docs/como-funciona.md#el-modelo-y-su-clave) interpreta la pantalla y [Freefall](https://github.com/walidboulanouar/freefall) ejecuta las acciones. Puedes consultar [cómo funciona por dentro](docs/como-funciona.md).
+[Hex](https://github.com/anomalyco/hex) transcribe tu voz en el equipo, el modelo que elijas de [Pi Agent](docs/como-funciona.md#el-modelo-y-su-clave) interpreta la pantalla y [Freefall](https://github.com/walidboulanouar/freefall) ejecuta las acciones. Puedes consultar [cómo funciona por dentro](docs/como-funciona.md) y [en qué se parece a Skydive y a otros programas](docs/investigacion.md).
 
 ## Instalar
 
@@ -91,7 +91,8 @@ Probados con órdenes reales en YouTube el 26/12/2026. Son una o dos pruebas de 
 | `pi:openai/gpt-6-luna` | 47 s; otra vez, 74 s y con un número de más | 22 s |
 | `pi:openai/gpt-6.2-sol` | 35 y 36 s | Se niega a poner canciones de YouTube |
 
-`pi:zai/glm-5.3-flash` funciona y apunta bien con capturas sueltas, pero aún no ha hecho una orden entera.
+`pi:zai/glm-5.3-flash` funciona y apunta bien con capturas sueltas, pero aún no ha hecho una orden entera. Necesita una clave de
+pago por uso: el plan de suscripción de GLM [no se puede usar con Hexfall](docs/investigacion.md#qué-hacen-con-lo-que-reciben).
 
 ## Qué sale del PC
 
@@ -101,7 +102,7 @@ Probados con órdenes reales en YouTube el 26/12/2026. Son una o dos pruebas de 
 | La misma, al hablarle | El texto de lo que has dicho, para arreglar lo mal oído. El sonido no sale del PC |
 | MiniMax, para la cuota | Solo la clave, y solo si usas un modelo suyo |
 
-Antes de pedirle algo, cierra lo que no quieras que se vea. Hexfall no aparece en las capturas, tampoco en las que hagas tú.
+Qué puede hacer cada empresa con ello está en la [investigación](docs/investigacion.md#qué-hacen-con-lo-que-reciben). Antes de pedirle algo, cierra lo que no quieras que se vea. Hexfall no aparece en las capturas, tampoco en las que hagas tú.
 
 La clave se lee de Pi Agent y solo se tiene en memoria. En `registros/` se queda, sin salir del PC, lo que pediste, lo que
 hizo el agente y cuánto tardó; no guarda capturas ni el texto que escribe o copia. Nada los borra solos: puedes vaciar la carpeta cuando quieras.

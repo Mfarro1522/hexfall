@@ -187,7 +187,7 @@ archivo se puede ejecutar suelto con el Python del motor.
 leyendo las ventanas, sin fiarse de lo que diga el modelo:
 
 ```powershell
-.\motor\PFiles64\Freefall\brain\python\python.exe -I -B -X utf8 pruebas\banco.py --modelos minimax/DeepSeek-Flash,zai/glm-5.3-flash --ordenes comentario,pon --veces 2
+.\motor\PFiles64\Freefall\brain\python\python.exe -I -B -X utf8 pruebas\banco.py --modelos minimax/DeepSeek-Flash,openai/gpt-6-luna --ordenes comentario,pon --veces 2
 ```
 
 Usa tu pantalla y gasta cuota: mejor cuando no estés usando el PC. Navega en un Edge aparte con un perfil vacío, que se borra

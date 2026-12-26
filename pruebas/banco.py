@@ -6,7 +6,7 @@ se borra despues: ni tu sesion ni tus pestañas. Pero el modelo ve toda la panta
 Cada orden espera a que lleves un rato sin tocar nada; si tocas algo, se corta y se repite despues.
 
     python pruebas/banco.py --lista
-    python pruebas/banco.py --ordenes comentario --modelos minimax/DeepSeek-Flash,zai/glm-5.3-flash --veces 2
+    python pruebas/banco.py --ordenes comentario --modelos minimax/DeepSeek-Flash,openai/gpt-6-luna --veces 2
 """
 
 import argparse

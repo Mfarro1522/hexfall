@@ -3,7 +3,7 @@
 
 # Modelo que mira la pantalla y decide, con el nombre que usa pi (los tuyos: pi --list-models).
 # Tiene que ver imagenes. Probados: minimax/DeepSeek-Flash (va en el plan de MiniMax),
-# openai/gpt-6-luna, zai/glm-5.3-flash
+# openai/gpt-6-luna, zai/glm-5.3-flash (con clave de pago por uso: el plan de GLM no admite Hexfall)
 provider = "pi:minimax/DeepSeek-Flash"
 
 decider = "local"        # tarea.py le anade la verificacion final con el modelo
