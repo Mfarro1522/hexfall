@@ -4,16 +4,19 @@ Un asistente flotante para Windows. Habla o escribe una orden, sigue cada paso y
 
 ![El símbolo azul de Hexfall y la barra en modo claro y oscuro al escuchar, escribir y trabajar](docs/barra.png)
 
-El modelo que elijas de [Pi Agent](docs/como-funciona.md#el-modelo-y-su-clave) interpreta la pantalla. Puedes consultar [cómo funciona por dentro](docs/como-funciona.md) y [en qué se parece a Skydive y a otros programas](docs/investigacion.md).
+Usa la API de tu LLM favorito para interpretar la pantalla. Para empezar, recomendamos un **modelo Flash con visión** de tu proveedor, pensado para responder rápido en cada paso.
 
-## Proyectos en los que se apoya Hexfall
+## Referencias del proyecto
 
 - **Hex** transcribe la voz en tu equipo. [Repositorio de Hex](https://github.com/anomalyco/hex)
 - **Freefall** ejecuta las acciones en Windows. [Repositorio de Freefall](https://github.com/walidboulanouar/freefall)
+- **Pi Agent** aporta el catálogo de modelos y guarda la clave de tu proveedor. [Repositorio de Pi](https://github.com/earendil-works/pi)
+
+Puedes consultar [cómo funciona Hexfall por dentro](docs/como-funciona.md) y [la comparación con Skydive y otros proyectos](docs/investigacion.md).
 
 ## Instalar
 
-Necesitas Windows 10 (2004 o posterior) u 11 y [Pi Agent](docs/como-funciona.md#el-modelo-y-su-clave) con la clave o la sesión de al menos un modelo que vea imágenes.
+Necesitas Windows 10 (2004 o posterior) u 11, Pi Agent y acceso a un modelo con visión.
 
 1. Copia o clona esta carpeta donde quieras tenerla.
 2. En PowerShell, dentro de ella:
@@ -25,10 +28,18 @@ Necesitas Windows 10 (2004 o posterior) u 11 y [Pi Agent](docs/como-funciona.md#
    Descarga el motor de Python (del instalador oficial de Freefall) y Hex, comprueba la huella de cada
    descarga y pone **Hexfall** en Inicio. No pide administrador. Si algo ya estaba, no lo repite.
 3. Abre Hex una vez para que descargue su modelo de voz (739 MB) y elige tu micrófono.
-4. Busca **Hexfall** en Inicio y ánclalo a la barra de tareas.
+4. [Configura la API de tu modelo](#usar-la-api-de-tu-modelo), luego abre **Hexfall** desde Inicio.
 
 **Si mueves la carpeta**, el acceso de Inicio se queda apuntando a la vieja. Se arregla ejecutando `acceso.ps1`
 desde la nueva (si lo tenías anclado a la barra, desánclalo y vuelve a anclarlo).
+
+## Usar la API de tu modelo
+
+1. Abre Pi Agent y usa `/login` para guardar la clave de API de tu proveedor. [Guía de autenticación de Pi](https://docs.earendil.com/pi/latest/providers)
+2. Ejecuta `pi --list-models` y elige un modelo que acepte imágenes. Hexfall admite los formatos Anthropic Messages, Chat Completions compatible con OpenAI y OpenAI Responses.
+3. En `config.toml`, pon `provider = "pi:proveedor/modelo"`, reemplazando `proveedor/modelo` por el identificador que muestra Pi. La clave se configura en Pi.
+
+La configuración de fábrica usa DeepSeek Flash servido por MiniMax. Al seleccionar otro modelo en `provider`, Hexfall usa la API del proveedor elegido.
 
 ## Usar
 
@@ -81,23 +92,23 @@ Están en `config.toml`, y se leen en cada tarea:
 
 | Ajuste | Para qué |
 |---|---|
-| `provider` | El modelo, con el nombre que usa Pi Agent: `pi:empresa/modelo`. Vale cualquiera que vea imágenes ([cuáles hemos probado](#qué-modelo-elegir)) |
+| `provider` | El modelo con visión y el nombre que usa Pi Agent, `pi:proveedor/modelo`. [Cuáles probamos](#qué-modelo-elegir) |
 | `reasoning_effort` | Cuánto razona cada paso: `low`, `medium` o `high`. Este se lee al abrir Hexfall |
 | `max_turns`, `max_seconds` | Cuándo rendirse: 40 pasos o 15 minutos |
 | `confirmations` | Déjalo en `true`: es lo que pregunta antes de enviar, borrar o pagar |
 
-### Qué modelo elegir
+## Qué modelo elegir
 
-Probados con órdenes reales en YouTube el 26/12/2026. Son una o dos pruebas de cada: orientan, no miden.
+Esta tabla recoge las pruebas de Hexfall del 26 de diciembre de 2026. Los tiempos de YouTube vienen de una o dos ejecuciones por tarea. Para GLM hicimos una prueba aparte con capturas. [Cómo repetir las pruebas](docs/como-funciona.md#con-modelos-de-verdad)
 
-| Modelo | Copiar el primer comentario en el Bloc de notas | Poner una canción |
+| Modelo en Pi Agent | Copiar el primer comentario al Bloc de notas | Poner una canción |
 |---|---|---|
-| `pi:minimax/DeepSeek-Flash` (el de fábrica; va en el plan de MiniMax) | 79 y 137 s | 52 s |
-| `pi:openai/gpt-6-luna` | 47 s; otra vez, 74 s y con un número de más | 22 s |
-| `pi:openai/gpt-6.2-sol` | 35 y 36 s | Se niega a poner canciones de YouTube |
+| `pi:minimax/DeepSeek-Flash` (predeterminado) | 79 y 137 s | 52 s |
+| `pi:openai/gpt-6-luna` | 47 s. En otra prueba tardó 74 s y copió un número de más | 22 s |
+| `pi:openai/gpt-6.2-sol` | 35 y 36 s | Rechazó la orden |
+| `pi:zai/glm-5.3-flash` | Solo se probó con capturas sueltas y apuntó bien | Sin prueba completa |
 
-`pi:zai/glm-5.3-flash` funciona y apunta bien con capturas sueltas, pero aún no ha hecho una orden entera. Necesita una clave de
-pago por uso: el plan de suscripción de GLM [no se puede usar con Hexfall](docs/investigacion.md#qué-hacen-con-lo-que-reciben).
+Para probar GLM con tu propia clave, usa la API general de Z.ai con pago por uso. [API de Z.ai](https://docs.z.ai/guides/overview/quick-start), [condiciones del GLM Coding Plan](https://docs.z.ai/devpack/tool/others)
 
 ## Qué sale del PC
 
@@ -119,7 +130,7 @@ hizo el agente y cuánto tardó; no guarda capturas ni el texto que escribe o co
 | Desde Inicio no se abre | ¿Moviste la carpeta? Ejecuta `acceso.ps1` desde la nueva |
 | «No encuentro la clave de…» o «La sesión de… ha caducado» | Entra en esa empresa desde Pi Agent y vuelve a abrir Hexfall |
 | «Pi Agent no tiene el modelo…» o «… no ve imágenes» | Elige otro en `provider`. Los que tienes: `pi --list-models` |
-| «… no acepta la clave» | Ha caducado o es de otro tipo. Con MiniMax tiene que ser la del plan |
+| «… no acepta la clave» | Revisa en Pi Agent que la clave esté vigente y corresponda a la API o al plan del proveedor elegido |
 | «Tu cuenta de… no tiene saldo» | Recárgala o elige otro modelo |
 | «… tiene tu plan al límite» | Mira tu cuota. Si te queda, son demasiadas peticiones seguidas: espera un minuto |
 | «Falta Hex» o «Hex no está listo» | Ejecuta `instalar.ps1`, o abre Hex y revisa el micrófono. Mientras, escríbele |
