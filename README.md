@@ -1,11 +1,16 @@
-# Hexfall (uso propio)
+# Hexfall
 
 Un compañero flotante para Windows: le dices o le escribes algo y lo hace en tu PC.
-[Hex](https://github.com/anomalyco/hex) es su oído, [Freefall](https://github.com/walidboulanouar/freefall) sus manos y MiniMax quien mira la pantalla y decide.
+MiniMax interpreta la pantalla y decide las acciones.
 
 ![La barra de Hexfall: escuchando, escribiendo y trabajando](docs/barra.png)
 
 ¿Vas a cambiar el código? Lee [cómo funciona por dentro](docs/como-funciona.md).
+
+## Proyectos en los que se apoya Hexfall
+
+- **Hex** transcribe la voz en tu equipo. [Repositorio de Hex](https://github.com/anomalyco/hex)
+- **Freefall** ejecuta las acciones en Windows. [Repositorio de Freefall](https://github.com/walidboulanouar/freefall)
 
 ## Instalar
 
@@ -106,6 +111,19 @@ hizo el agente y cuánto tardó; no guarda capturas ni el texto que escribe. Nad
 | Oye mal los nombres | Añádelos a la lista de palabras de Hex, o escríbelos |
 | «Me atasqué» o «Me quedé sin pasos» | Divide la tarea en dos |
 | Otra cosa | Botón derecho, **Ver registros**: abre el `.log` más reciente |
+
+## Contribuir
+
+Haz un fork de Hexfall, crea una rama y abre un pull request contra `main`. Las correcciones de documentación y las mejoras pequeñas también cuentan. En el PR, explica qué cambió, cómo lo probaste y, si afecta a la interfaz, incluye una captura. Para preparar el entorno y ejecutar las pruebas, consulta la [guía técnica](docs/como-funciona.md#pruebas).
+
+### Ideas para un PR
+
+- [ ] **Mejorar las respuestas.** Mostrar qué hizo Hexfall, qué pudo comprobar y qué quedó pendiente. Empieza por un caso en `tarea.py`, como una tarea completada a medias.
+- [ ] **Mejorar las instrucciones del agente.** Revisar cuándo debe pedir una aclaración o una confirmación. Añadir ejemplos de órdenes ambiguas y comprobar que el agente espera la respuesta antes de actuar.
+- [ ] **Añadir un menú de aplicaciones.** Usar la lógica de `abrir.py` para mostrar las aplicaciones instaladas, filtrarlas por nombre y abrir la elegida desde la barra con el teclado o el ratón.
+- [ ] **Probar una integración con Claude.** Crear un adaptador opcional para enviar una orden de texto y mostrar la respuesta o el error en la barra. [Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview)
+- [ ] **Probar una integración con OpenAI y Codex.** Hacer una prueba de concepto con el inicio de sesión oficial de ChatGPT para cuentas con acceso a Codex. Para una integración por consumo, probar la API de OpenAI con una clave de API. [Codex SDK](https://learn.chatgpt.com/docs/codex-sdk), [autenticación de Codex](https://learn.chatgpt.com/docs/auth), [Responses API](https://developers.openai.com/api/docs/guides/migrate-to-responses)
+- [ ] **Conectar una API de uso común.** Empezar con una consulta de solo lectura, como listar los issues abiertos de un repositorio de GitHub o mostrar el siguiente evento de Google Calendar. Documentar los permisos necesarios y mostrar un mensaje claro si falla la consulta.
 
 ## Licencias
 
