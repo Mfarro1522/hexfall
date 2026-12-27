@@ -22,6 +22,7 @@ user32.GetWindowRect.argtypes = [wintypes.HWND, POINTER(wintypes.RECT)]
 user32.WindowFromPoint.argtypes, user32.WindowFromPoint.restype = [wintypes.POINT], wintypes.HWND
 user32.GetAncestor.argtypes, user32.GetAncestor.restype = [wintypes.HWND, wintypes.UINT], wintypes.HWND
 user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, c_int]
 kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
 kernel32.OpenProcess.restype = wintypes.HANDLE
 kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
@@ -114,6 +115,12 @@ def _arriba_del_todo(r: wintypes.RECT) -> bool:
     if not h or not user32.GetWindowRect(h, byref(v)):
         return False
     return 0 <= (r.top + r.bottom) / 2 - v.top <= 80 * (user32.GetDpiForWindow(h) or 96) / 96
+
+
+def _clase(h) -> str:
+    t = ctypes.create_unicode_buffer(64)
+    user32.GetClassNameW(h, t, 64)
+    return t.value
 
 
 class Inestable(Exception):
@@ -232,6 +239,17 @@ def _en_punto(x: float, y: float) -> dict | None:
     return None
 
 
+def enlace_cerca(x: float, y: float) -> tuple[float, float, dict] | None:
+    """(x, y, enlace) del mas cercano a un punto donde no hay nada que pulsar: apunto unos pixeles fuera.
+    Solo enlaces: equivocarse de boton puede hacer algo; de enlace, no."""
+    for d in (12, 20, 28):
+        for dx, dy in ((0, d), (0, -d), (d, 0), (-d, 0)):
+            el = _en_punto(x + dx, y + dy)
+            if el and el["role"] == "link":
+                return x + dx, y + dy, el
+    return None
+
+
 def pulsar(x: float, y: float) -> bool:
     """Pulsa el boton o enlace de ese punto sin usar el raton. False: no se pulso nada."""
     patron = c_void_p()
@@ -259,6 +277,78 @@ def pulsar(x: float, y: float) -> bool:
     except OSError:
         pass
     return False
+
+
+TEXTO, ENLACE, IMAGEN = 50020, 50005, 50006
+
+
+def textos(h, limite_ms: int = 4000) -> list[tuple[tuple[int, int, int, int], str]]:
+    """((izquierda, arriba, derecha, abajo), texto) de cada trozo de texto de la ventana, en orden de lectura
+    y entero: tambien lo que no cabe en pantalla o la pagina corta con «Leer más». [] si la app no lo dice."""
+    raiz, todo, cache, lista, salen = c_void_p(), c_void_p(), c_void_p(), c_void_p(), []
+    sueltos = []
+    try:
+        with _uia() as uia:
+            try:
+                for indice in (61, 63):
+                    _metodo(uia, indice, wintypes.DWORD)(uia, limite_ms)
+                _metodo(uia, 6, wintypes.HWND, POINTER(c_void_p))(uia, h, byref(raiz))  # ElementFromHandle
+                _metodo(uia, 18, POINTER(c_void_p))(uia, byref(todo))  # ControlViewCondition
+                _metodo(uia, 20, POINTER(c_void_p))(uia, byref(cache))  # CreateCacheRequest
+                sueltos += [raiz, todo, cache]
+                for propiedad in (30001, 30003, 30005):  # zona, tipo y nombre: vienen todos en una sola llamada
+                    _metodo(cache, 3, c_int)(cache, propiedad)
+                _metodo(raiz, 8, c_int, c_void_p, c_void_p, POINTER(c_void_p))(raiz, 4, todo, cache, byref(lista))
+                sueltos.append(lista)
+                for i in range(_entero(lista, 3) if lista else 0):
+                    el, r, v = c_void_p(), wintypes.RECT(), c_void_p()
+                    _metodo(lista, 4, c_int, POINTER(c_void_p))(lista, i, byref(el))
+                    try:
+                        tipo = _entero(el, 53)
+                        if tipo not in (TEXTO, ENLACE, IMAGEN):
+                            continue
+                        _metodo(el, 75, POINTER(wintypes.RECT))(el, byref(r))
+                        _metodo(el, 55, POINTER(c_void_p))(el, byref(v))
+                        t = ctypes.wstring_at(v) if v else ""
+                        oleaut32.SysFreeString(v)
+                    finally:
+                        _soltar(el)
+                    if not t.strip() or r.right <= r.left or r.bottom <= r.top:
+                        continue
+                    if tipo == IMAGEN and any(c.isascii() and c.isalnum() for c in t):
+                        continue  # la descripcion de una foto no es texto de la pagina; un emoji si
+                    salen.append((tipo, (r.left, r.top, r.right, r.bottom), t))
+            finally:
+                for p in reversed(sueltos):
+                    _soltar(p)
+    except OSError:
+        return []
+    # un enlace y el texto que lleva dentro dicen lo mismo: queda el texto
+    dichos = {t.strip() for tipo, _, t in salen if tipo == TEXTO}
+    return [(z, t) for tipo, z, t in salen if tipo != ENLACE or t.strip() not in dichos]
+
+
+def contenido(maximo: int = 4000) -> str | None:
+    """Lo que pone en el documento con el foco, si es un editor de texto. None: no lo es o no lo dice."""
+    if programa_delante() not in EDITORES:
+        return None
+    el, patron, rango, t = c_void_p(), c_void_p(), c_void_p(), c_void_p()
+    try:
+        with _uia() as uia:
+            try:
+                _metodo(uia, 8, POINTER(c_void_p))(uia, byref(el))  # GetFocusedElement
+                _metodo(el, 16, c_int, POINTER(c_void_p))(el, 10014, byref(patron))  # TextPattern
+                if not patron:
+                    return None
+                _metodo(patron, 7, POINTER(c_void_p))(patron, byref(rango))  # DocumentRange
+                _metodo(rango, 12, c_int, POINTER(c_void_p))(rango, maximo, byref(t))  # GetText
+                return ctypes.wstring_at(t).replace("\r\n", "\n").replace("\r", "\n") if t else ""
+            finally:
+                oleaut32.SysFreeString(t)
+                for p in (rango, patron, el):
+                    _soltar(p)
+    except OSError:
+        return None
 
 
 def dentro_de(x: float, y: float):
@@ -316,6 +406,8 @@ def leer() -> dict | None:
                     return None  # no dice que es: mejor no saberlo y preguntar
                 elif rol in ("field", "combobox") and (direcciones or programa in BUSCADOR_WINDOWS):
                     rol = "AXSearchField"  # Enter aqui busca o abre: no envia nada
+                if editor and _clase(ventana) == "#32770":
+                    editor = False  # el nombre del archivo en «Guardar como»: no es tu documento
                 return {"role": rol, **datos, "editor": editor, "seleccion": seleccion}
             finally:
                 _soltar(el)

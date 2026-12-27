@@ -59,7 +59,8 @@ def a_mano(nombre, pasos, *, hechas, vistos=None, pendiente=None, queda=None):
     a.ui, a.cola, a.pendiente, dadas = UI(False), X.queue.Queue(), pendiente, []
     a.cancelar, a.basta, a.fase, a.a_mano, a.version, a.mirar_cuota = X.threading.Event(), X.threading.Event(), "quieto", False, X.version(), lambda: None
 
-    def oir(cancelar, basta, tecla, nivel):
+    def oir(cancelar, basta, tecla, nivel, al_estado):
+        al_estado("escucha", 123)
         if oyendo[0] == "clic":
             a.tocar("escribiendo")
             return None if cancelar.is_set() else "NO SE APAGO EL MICROFONO"

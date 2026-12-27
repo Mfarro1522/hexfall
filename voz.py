@@ -95,6 +95,7 @@ class Grabacion:
 
     def __init__(self):
         d = json.loads((DATOS / "local-api.json").read_text(encoding="utf-8"))
+        self.pid = d.get("pid")
         self.http = httpx.Client(base_url=f"http://127.0.0.1:{d['port']}", trust_env=False, timeout=10,
                                  headers={"authorization": f"Bearer {d['token']}"})
         r = self.http.post("/dictations", json={"source": "hexfall"})
@@ -131,7 +132,8 @@ class Grabacion:
             self.http.close()
 
 
-def oir(cancelar: threading.Event, basta: threading.Event, sigue_pulsada=None, al_nivel=lambda v: None) -> str | None:
+def oir(cancelar: threading.Event, basta: threading.Event, sigue_pulsada=None, al_nivel=lambda v: None,
+        al_estado=lambda estado, pid: None) -> str | None:
     """Escucha una orden. Termina solo cuando callas, con `basta` o, si hay
     `sigue_pulsada`, al soltar la tecla. None si se cancelo."""
     try:
@@ -146,6 +148,7 @@ def oir(cancelar: threading.Event, basta: threading.Event, sigue_pulsada=None, a
             raise SinVoz("Hex no responde") from None
     det, final = Detector(maximo_s=60 if sigue_pulsada else 20), "nada"  # sin tecla, una charla larga no es una orden
     try:
+        al_estado("escucha", g.pid)
         for db in g.niveles():
             estado = det.poner(time.monotonic(), db)
             al_nivel(max(0.0, min(1.0, (db - det.umbral() + 6) / 26)))
@@ -168,8 +171,12 @@ def oir(cancelar: threading.Event, basta: threading.Event, sigue_pulsada=None, a
     except httpx.HTTPError:
         raise SinVoz("Se cortó la conexión con Hex") from None
     finally:
-        texto = g.cerrar(final == "fin")
-    if final == "cancelado":
+        try:
+            if final == "fin":
+                al_estado("transcribe", None)
+        finally:
+            texto = g.cerrar(final == "fin")
+    if final == "cancelado" or cancelar.is_set():
         return None
     if not texto:
         raise SinVoz("No te he oído")

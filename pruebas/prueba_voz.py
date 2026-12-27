@@ -2,9 +2,12 @@
 import math
 import random
 import sys
+import threading
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import voz
 from voz import Detector
 
 random.seed(4)
@@ -41,4 +44,29 @@ for nombre, tramos, esperado, (a, b) in CASOS:
     ok = r == esperado and a <= t <= b
     mal += not ok
     print("BIEN" if ok else "MAL ", nombre, r, t)
+
+class Simulada:
+    pid = 42
+
+    def niveles(self):
+        yield -15
+
+    def cerrar(self, transcribir):
+        assert transcribir
+        return "orden"
+
+
+def cambio(estado, pid):
+    estados.append((estado, pid))
+    if cancelar_al_transcribir and estado == "transcribe":
+        cancelar.set()
+
+
+with patch.object(voz, "Grabacion", Simulada), patch.object(Detector, "poner", return_value="fin"):
+    for cancelar_al_transcribir in (True, False):
+        estados, cancelar = [], threading.Event()
+        texto = voz.oir(cancelar, threading.Event(), al_estado=cambio)
+        assert estados == [("escucha", 42), ("transcribe", None)]
+        assert texto == (None if cancelar_al_transcribir else "orden")
+print("BIEN los estados de voz siguen la grabación y respetan Cancelar")
 sys.exit(mal)

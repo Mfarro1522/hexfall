@@ -9,8 +9,11 @@ import subprocess
 import threading
 import time
 import unicodedata
+from collections import Counter
 from ctypes import wintypes
 from pathlib import Path
+
+import mss
 
 import foco
 import sonido
@@ -23,12 +26,13 @@ u.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
 u.GetWindowLongPtrW.argtypes, u.GetWindowLongPtrW.restype = [wintypes.HWND, ctypes.c_int], ctypes.c_ssize_t
 _CADA = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 u.keybd_event.argtypes = [ctypes.c_ubyte, ctypes.c_ubyte, wintypes.DWORD, ctypes.c_size_t]
-u.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
 u.EnumWindows.argtypes = [_CADA, wintypes.LPARAM]
 _oculta = ctypes.WinDLL("dwmapi").DwmGetWindowAttribute
 _oculta.argtypes = [wintypes.HWND, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD]
 
 WEB = ("chrome.exe", "msedge.exe", "brave.exe", "firefox.exe", "opera.exe", "vivaldi.exe")
+# Solo en las pruebas: un navegador aparte, con su perfil («ruta|--argumento|...»), para no tocar el tuyo.
+APARTE, *CON = os.environ.get("HEXFALL_NAVEGADOR", "").split("|")
 CARPETAS = {"descargas": "Downloads", "downloads": "Downloads", "documentos": "Documents", "documents": "Documents",
             "escritorio": "Desktop", "desktop": "Desktop", "imagenes": "Pictures", "pictures": "Pictures",
             "musica": "Music", "music": "Music", "videos": "Videos"}
@@ -85,9 +89,13 @@ def es_panel(h) -> bool:
     p = foco._programa(foco._pid(h))
     if p in ("shellexperiencehost.exe", "shellhost.exe"):
         return True
-    clase = ctypes.create_unicode_buffer(64)
-    u.GetClassNameW(h, clase, 64)
-    return p == "explorer.exe" and clase.value not in ("CabinetWClass", "#32770")
+    return p == "explorer.exe" and foco._clase(h) not in ("CabinetWClass", "#32770")
+
+
+def delante() -> tuple[str, str]:
+    """La ventana de delante: (app, app y titulo)."""
+    h = u.GetForegroundWindow()
+    return next(((foco.nombre(p), f'{foco.nombre(p)} "{t[:80]}"') for x, p, t in ventanas() if x == h), ("the desktop", "the desktop"))
 
 
 def situacion() -> str:
@@ -96,6 +104,31 @@ def situacion() -> str:
     actual = next((f"{foco.nombre(p)} (\"{t[:80]}\")" for h, p, t in filas if h == delante), "none (the desktop, the taskbar or a Windows panel): open something before you type")
     otras = list(dict.fromkeys(foco.nombre(p) for h, p, _ in filas if h != delante))
     return f"Window in front, where your keys go: {actual}. Also open, behind it: {', '.join(otras) or 'nothing'}. Sound playing right now: {', '.join(sonido.sonando()) or 'none'}."
+
+
+def _de_navegar(programa: str) -> bool:
+    return programa == Path(APARTE).name.lower() if APARTE else programa in WEB
+
+
+def navegador() -> str:
+    """El que usas: el que tienes abierto o, si no hay ninguno, el que abre los enlaces."""
+    p = next((p for _, p, _ in ventanas() if _de_navegar(p)), None)
+    if p is None:
+        ruta, n = ctypes.create_unicode_buffer(APARTE, 600), wintypes.DWORD(600)
+        if not APARTE:
+            ctypes.windll.shlwapi.AssocQueryStringW(0, 2, "https", "open", ruta, ctypes.byref(n))
+        p = Path(ruta.value).name.lower()
+    return foco.nombre(p if p in WEB else "chrome.exe")
+
+
+def cual(que: str, tarea: str) -> str:
+    """Los modelos piden «Chrome» por costumbre. Si tu orden no nombra ese navegador, es el que usas tu."""
+    q = llano(que).removesuffix(".exe")
+    for marca in ("google ", "microsoft ", "mozilla "):
+        q = q.removeprefix(marca)
+    if q in {llano(foco.nombre(p)) for p in WEB} and q not in llano(tarea) or q in ("navegador", "el navegador", "browser", "web browser"):
+        return navegador()
+    return que
 
 
 def _elegir(nombre: str, opciones) -> str | None:
@@ -144,6 +177,33 @@ def _esperar(cambio, limite_s: float = 8.0) -> bool:
     return False
 
 
+def _liso(h) -> float:
+    """Que parte de la pagina es de un solo color, de 0 a 1. 1: sigue en blanco."""
+    r = wintypes.RECT()
+    u.GetWindowRect(h, ctypes.byref(r))
+    with mss.MSS() as s:
+        m = s.monitors[0]  # todas las pantallas juntas
+        izq, arr = max(r.left, m["left"]), max(r.top + 110, m["top"])  # sin las pestañas ni la direccion
+        ancho, alto = min(r.right, m["left"] + m["width"]) - izq, min(r.bottom, m["top"] + m["height"]) - arr
+        if ancho < 50 or alto < 50:
+            return 0.0
+        px = s.grab({"left": izq, "top": arr, "width": ancho, "height": alto}).rgb
+    puntos = Counter(px[i:i + 3] for i in range(0, len(px) - 2, 3 * (ancho * alto // 3000 | 1)))
+    return puntos.most_common(1)[0][1] / puntos.total()
+
+
+def esperar_pagina(h, limite_s: float = 3.5) -> None:
+    """Hasta que se pinte y se quede quieta. Una pestaña nueva pasa un segundo en blanco: con esa captura,
+    los modelos abrian la misma pagina otra vez."""
+    fin, antes = time.monotonic() + limite_s, 1.0
+    while time.monotonic() < fin:
+        ahora = _liso(h)
+        if ahora < 0.97 and abs(ahora - antes) < 0.02:
+            return
+        antes = ahora
+        time.sleep(0.25)
+
+
 def _lanzar(*orden: str) -> None:
     subprocess.Popen(orden, creationflags=0x8, close_fds=True)  # DETACHED_PROCESS
 
@@ -153,15 +213,26 @@ def abrir(que: str) -> str:
     que = que.strip()
     antes = ventanas()
     if "://" in que or que.startswith("mailto:"):  # solo http, https y mailto llegan hasta aqui
-        nav = next(((h, p) for h, p, _ in antes if p in WEB), None)
+        nav = next(((h, p) for h, p, _ in antes if _de_navegar(p)), None)
         if nav is None or que.startswith("mailto:"):
-            os.startfile(que)
-            return "" if _esperar(lambda: foco.programa_delante() in WEB or len(ventanas()) > len(antes)) else "the page may still be opening"
-        _lanzar(foco.ruta_programa(foco._pid(nav[0])), que)  # pestaña nueva en el navegador que ya usas
+            _lanzar(APARTE, *CON, que) if APARTE and "://" in que else os.startfile(que)
+            habia = {h for h, _, _ in antes}
+            nueva = lambda: next((h for h, _, _ in ventanas() if h not in habia), None)  # noqa: E731
+            if not _esperar(lambda: nueva() or foco.programa_delante() in WEB):
+                return "the page may still be opening"
+            # el navegador arranca de cero, y Windows lo deja detras de lo que tuvieras delante
+            if (h := nueva()) and not _traer(h):
+                return "the page is open but its window did not come to the front"
+            esperar_pagina(u.GetForegroundWindow(), 6)
+            return ""
+        _lanzar(foco.ruta_programa(foco._pid(nav[0])), *CON, que)  # pestaña nueva en el navegador que ya usas
         titulo = {h: t for h, _, t in antes}
         _esperar(lambda: any(p == nav[1] and titulo.get(h) != t for h, p, t in ventanas()), 5)
         h = next((h for h, p, _ in ventanas() if p == nav[1]), nav[0])
-        return "" if _traer(h) else "the page is open but its window did not come to the front"
+        if not _traer(h):
+            return "the page is open but its window did not come to the front"
+        esperar_pagina(h)
+        return ""
     ruta = Path(que).expanduser() if que.startswith("~") else Path.home() / CARPETAS.get(llano(que), "\0")
     with contextlib.suppress(OSError, ValueError):
         if ruta.is_dir():

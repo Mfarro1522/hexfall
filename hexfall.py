@@ -19,7 +19,6 @@ import ventana  # noqa: E402
 u = ctypes.WinDLL("user32")
 CTRL_DERECHO = 0xA3
 AYUDA = "Escribe aquí o mantén Ctrl derecho"
-SIN_CLAVE = "No encuentro la clave de MiniMax en Pi Agent"
 FINALES = {  # estado de Freefall: (color, que se dice si no hay texto)
     "done": ("listo", "Hecho"), "unverified": ("error", "Creo que está, pero no pude comprobarlo"),
     "max_turns": ("error", "Me quedé sin pasos antes de terminar"), "timeout": ("error", "Se acabó el tiempo"),
@@ -29,15 +28,7 @@ FINALES = {  # estado de Freefall: (color, que se dice si no hay texto)
 
 def final(estado: str, texto: str) -> tuple[str, str]:
     color, dicho = FINALES.get(estado, ("error", "Algo falló"))
-    if estado == "done":
-        return color, texto or dicho
-    if "429" in texto:
-        return color, "MiniMax tiene tu plan al límite: prueba en un rato"
-    if estado == "error" and any(p in texto for p in ("ConnectError", "connection", "Timeout")):
-        return color, "No llego a MiniMax: revisa tu conexión"
-    if estado == "error" and any(p in texto for p in ("401", "403", "API key")):
-        return color, "MiniMax no acepta la clave: revísala en Pi Agent"
-    return color, dicho
+    return color, texto or dicho
 
 
 def version() -> str:
@@ -118,7 +109,8 @@ class Hexfall:
 
         def pedir():
             try:
-                self.ui.cuota = cuota.resumen(cuota.leer(os.environ[self.motor.CLAVE]), self.motor.modelo())
+                quien, cual = self.motor.modelos.partes(self.motor.modelo())
+                self.ui.cuota = cuota.resumen(cuota.leer(self.motor.modelos.clave(quien)), cual) if quien == "minimax" else None
             except Exception as exc:
                 self.ui.cuota = None
                 print(f"cuota: no la pude leer ({type(exc).__name__})", flush=True)
@@ -134,9 +126,10 @@ class Hexfall:
         self.motor, self.voz = tarea, voz
         threading.Thread(target=tarea.abrir.cargar_apps, daemon=True).start()
         try:
-            tarea.cargar_clave()
-        except (OSError, ValueError, KeyError):
-            self.ui.poner("error", SIN_CLAVE)
+            tarea.comprobar_modelo()
+        except tarea.modelos.SinModelo as exc:
+            self.sin_modelo = str(exc)
+            self.ui.poner("error", self.sin_modelo)
             self.fase = "sin clave"
         tarea.instalar()
         import raton
@@ -145,7 +138,7 @@ class Hexfall:
         A = tarea.Avisos
         A.pensando = lambda: self.ui.poner("piensa", "Mirando la pantalla…", "Parar")
         A.comprobando = lambda: self.ui.poner("piensa", "Comprobando que está hecho…", "Parar")
-        A.esperando = lambda s: self.ui.poner("piensa", f"MiniMax pide ir más despacio: sigo en {s} s", "Parar")
+        A.esperando = lambda s, sin_red: self.ui.poner("piensa", f"{'Sin conexión' if sin_red else tarea.modelos.empresa(tarea.modelo()) + ' pide ir más despacio'}: sigo en {s} s", "Parar")
         A.preguntar = self.ui.preguntar
         threading.Thread(target=self.vigilar_tecla, daemon=True).start()
         if "--orden" in sys.argv:
@@ -165,7 +158,7 @@ class Hexfall:
                 self.dejarlo()
                 continue
             if self.fase == "sin clave" and que == "orden":
-                self.ui.poner("error", SIN_CLAVE)
+                self.ui.poner("error", self.sin_modelo)
                 continue
             if version() != self.version:
                 self.renovar(dato if que == "orden" else None)
@@ -204,10 +197,18 @@ class Hexfall:
         self.a_mano = False
         self.fase = "escuchando"
         self.ui.duda = pregunta = self.pendiente[1] if self.pendiente else None
-        self.ui.poner("escucha", pregunta or dibujo.INVITA, "Cancelar")
+        self.ui.poner("prepara", pregunta or "Preparando el micrófono…", "Cancelar")
         self.mirar_cuota()
+
+        def al_estado(estado, pid):
+            if self.cancelar.is_set():
+                return
+            self.ui.pid_hex = pid
+            mensaje = dibujo.INVITA if estado == "escucha" else "Procesando tu voz…"
+            self.ui.poner(estado, pregunta or mensaje, "Cancelar")
+
         try:
-            texto = self.voz.oir(self.cancelar, self.basta, pulsada, self.ui.nivel)
+            texto = self.voz.oir(self.cancelar, self.basta, pulsada, self.ui.nivel, al_estado)
         except self.voz.SinVoz as exc:
             texto = None
             if not self.a_mano:
@@ -217,6 +218,7 @@ class Hexfall:
                     self.ui.poner("reposo", f"{exc}. {AYUDA}")
                 return
         finally:
+            self.ui.pid_hex = None
             self.ui.nivel(0)
         if self.a_mano:  # sigue en el campo: la pregunta pendiente, si la hay, se contesta ahi
             self.ui.poner("reposo", AYUDA)
