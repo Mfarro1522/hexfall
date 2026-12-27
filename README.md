@@ -1,16 +1,53 @@
 # Hexfall
 
 Un compañero flotante para Windows: le dices o le escribes algo y lo hace en tu PC.
-MiniMax interpreta la pantalla y decide las acciones.
+Usa la API de tu LLM favorito para interpretar la pantalla. Para empezar, recomendamos un **modelo Flash con visión** de tu proveedor, pensado para responder rápido en cada paso.
 
 ![La barra de Hexfall: escuchando, escribiendo y trabajando](docs/barra.png)
 
-¿Vas a cambiar el código? Lee [cómo funciona por dentro](docs/como-funciona.md).
-
-## Proyectos en los que se apoya Hexfall
+## Referencias del proyecto
 
 - **Hex** transcribe la voz en tu equipo. [Repositorio de Hex](https://github.com/anomalyco/hex)
 - **Freefall** ejecuta las acciones en Windows. [Repositorio de Freefall](https://github.com/walidboulanouar/freefall)
+- **Pi Agent** aporta el catálogo de modelos y guarda la clave de tu proveedor. [Repositorio de Pi](https://github.com/earendil-works/pi)
+
+Puedes consultar [cómo funciona Hexfall por dentro](https://github.com/Mfarro1522/hexfall/blob/modelos-logo-e-investigacion/docs/como-funciona.md) y [la comparación con Skydive y otros proyectos](https://github.com/Mfarro1522/hexfall/blob/modelos-logo-e-investigacion/docs/investigacion.md).
+
+## Instalar la versión con varios proveedores
+
+Necesitas Windows 10 (2004 o posterior) u 11, Pi Agent y acceso a la API de un modelo con visión. Clona la [rama con soporte para varios proveedores](https://github.com/Mfarro1522/hexfall/tree/modelos-logo-e-investigacion) y ejecuta el instalador desde PowerShell.
+
+```powershell
+git clone --branch modelos-logo-e-investigacion https://github.com/Mfarro1522/hexfall.git
+Set-Location hexfall
+powershell -ExecutionPolicy Bypass -File .\instalar.ps1
+```
+
+Abre Hex una vez para descargar el modelo de voz y elegir el micrófono. [Configura la API de tu modelo](#usar-la-api-de-tu-modelo) y luego abre **Hexfall** desde Inicio.
+
+## Usar la API de tu modelo
+
+1. Abre Pi Agent y usa `/login` para guardar la clave de API de tu proveedor. [Guía de autenticación de Pi](https://docs.earendil.com/pi/latest/providers)
+2. Ejecuta `pi --list-models` y elige un modelo que acepte imágenes. Hexfall admite los formatos Anthropic Messages, Chat Completions compatible con OpenAI y OpenAI Responses.
+3. En `config.toml`, pon `provider = "pi:proveedor/modelo"`, reemplazando `proveedor/modelo` por el identificador que muestra Pi. La clave se configura en Pi.
+
+La configuración de fábrica usa DeepSeek Flash servido por MiniMax. Al seleccionar otro modelo en `provider`, Hexfall usa la API del proveedor elegido.
+
+## Qué modelo elegir
+
+Esta tabla recoge las pruebas de Hexfall del 26 de diciembre de 2026. Los tiempos de YouTube vienen de una o dos ejecuciones por tarea. Para GLM hicimos una prueba aparte con capturas. [Cómo repetir las pruebas](https://github.com/Mfarro1522/hexfall/blob/modelos-logo-e-investigacion/docs/como-funciona.md#con-modelos-de-verdad)
+
+| Modelo en Pi Agent | Copiar el primer comentario al Bloc de notas | Poner una canción |
+|---|---|---|
+| `pi:minimax/DeepSeek-Flash` (predeterminado) | 79 y 137 s | 52 s |
+| `pi:openai/gpt-6-luna` | 47 s. En otra prueba tardó 74 s y copió un número de más | 22 s |
+| `pi:openai/gpt-6.2-sol` | 35 y 36 s | Rechazó la orden |
+| `pi:zai/glm-5.3-flash` | Solo se probó con capturas sueltas y apuntó bien | Sin prueba completa |
+
+Para probar GLM con tu propia clave, usa la API general de Z.ai con pago por uso. [API de Z.ai](https://docs.z.ai/guides/overview/quick-start), [condiciones del GLM Coding Plan](https://docs.z.ai/devpack/tool/others)
+
+<details>
+<summary>Guía de la versión de main con MiniMax</summary>
 
 ## Instalar
 
@@ -111,6 +148,8 @@ hizo el agente y cuánto tardó; no guarda capturas ni el texto que escribe. Nad
 | Oye mal los nombres | Añádelos a la lista de palabras de Hex, o escríbelos |
 | «Me atasqué» o «Me quedé sin pasos» | Divide la tarea en dos |
 | Otra cosa | Botón derecho, **Ver registros**: abre el `.log` más reciente |
+
+</details>
 
 ## Contribuir
 
